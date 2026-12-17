@@ -122,3 +122,22 @@ button { font: inherit; color: inherit; }
   .vehicle { border-right: 0; border-bottom: 1px solid var(--rule); }
   .vehicle:last-child { border-bottom: 0; }
 }
+
+/* ---- Durum çubuğu düğmesi ve ayarlar ---- */
+.frame { position: relative; }
+.status-btn {
+  background: transparent; border: 0; border-right: 1px solid var(--rule);
+  padding: 4px 12px; color: var(--ink-2); cursor: pointer; font-size: var(--t-1);
+}
+.status-btn:hover { color: var(--ink); background: #fff; }
+.settings {
+  position: absolute; left: 12px; bottom: 34px; width: 280px;
+  background: var(--sheet); border: 1px solid var(--ink-2); padding: 16px;
+}
+.settings h2 { font-size: var(--t1); margin: 0 0 12px; }
+.settings label { display: grid; gap: 4px; margin-bottom: 16px; color: var(--ink-2); }
+.settings select, .settings button {
+  font: inherit; color: var(--ink); background: #fff;
+  border: 1px solid var(--rule); border-radius: 2px; padding: 4px 8px;
+}
+.settings button { cursor: pointer; }
