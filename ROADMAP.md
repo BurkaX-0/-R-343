@@ -1,4 +1,4 @@
-# Yol Haritası (çalışma adı: aero-app — isim kesinleşince değişecek)
+# ΓR-343 — Yol Haritası
 
 XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi yalnızca tanıtım + indirme linki.
 
