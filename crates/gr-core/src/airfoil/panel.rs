@@ -1,0 +1,309 @@
+//! Viskoz olmayan, sıkıştırılamaz akış için lineer vorteks panel yöntemi.
+//!
+//! Kaynak: Katz & Plotkin, *Low-Speed Aerodynamics*, 2. baskı (2001), §11.4
+//! "Linear-strength vortex method". Düğümlerde γ bilinmeyenleri, panel orta
+//! noktalarında akış teğetliği, firar kenarında Kutta koşulu γ₀ + γₙ = 0.
+//! XFOIL (Drela 1989) aynı lineer vorteks dağılımını kullanır.
+//!
+//! α = 0° ve α = 90° birim çözümleri bir kez hesaplanır, her hücum açısı
+//! bunların doğrusal birleşimidir (XFOIL'deki gibi), polar taraması hızlıdır.
+
+use super::Airfoil;
+use std::f64::consts::PI;
+
+#[derive(Debug, Clone)]
+pub struct InviscidSolution {
+    pub alpha_deg: f64,
+    pub cl: f64,
+    /// Çeyrek veter (0.25, 0) etrafında, burun yukarı pozitif
+    pub cm: f64,
+    /// Basınç integralinden kaldırma (Cl ile çapraz kontrol)
+    pub cl_pressure: f64,
+    /// Düğümlerde yüzey hızı (Vt/V∞, yüzey yönüne göre işaretli)
+    pub gamma: Vec<f64>,
+    /// Düğümlerde Cp = 1 − (Vt/V∞)²
+    pub cp: Vec<f64>,
+}
+
+pub struct PanelSolver {
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    gamma0: Vec<f64>,
+    gamma90: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SolveError {
+    Singular,
+}
+
+impl PanelSolver {
+    pub fn new(airfoil: &Airfoil) -> Result<Self, SolveError> {
+        let x = airfoil.x.clone();
+        let y = airfoil.y.clone();
+        let n = x.len() - 1; // panel sayısı
+        let m = n + 1; // bilinmeyen sayısı
+
+        // Panel geometrisi
+        let mut len = vec![0.0; n];
+        let mut tx = vec![0.0; n];
+        let mut ty = vec![0.0; n];
+        let mut xm = vec![0.0; n];
+        let mut ym = vec![0.0; n];
+        for j in 0..n {
+            let dx = x[j + 1] - x[j];
+            let dy = y[j + 1] - y[j];
+            len[j] = dx.hypot(dy);
+            tx[j] = dx / len[j];
+            ty[j] = dy / len[j];
+            xm[j] = 0.5 * (x[j] + x[j + 1]);
+            ym[j] = 0.5 * (y[j] + y[j + 1]);
+        }
+        // Dış normal: Selig sırası saat yönünde → sağ taraf dışarı
+        let nx: Vec<f64> = ty.clone();
+        let ny: Vec<f64> = tx.iter().map(|v| -v).collect();
+
+        let mut a = vec![0.0; m * m];
+        for i in 0..n {
+            for j in 0..n {
+                let (ua, wa, ub, wb) = linear_vortex_influence(xm[i] - x[j], ym[i] - y[j], tx[j], ty[j], len[j], i == j);
+                // yerel (u,w) → küresel; yerel z = sol normal (−ty, tx)
+                let to_n = |u: f64, w: f64| (u * tx[j] - w * ty[j]) * nx[i] + (u * ty[j] + w * tx[j]) * ny[i];
+                a[i * m + j] += to_n(ua, wa);
+                a[i * m + j + 1] += to_n(ub, wb);
+            }
+        }
+        // Küt firar kenarı paneli (Drela, XFOIL TECALC): düğüm n → düğüm 0.
+        // Kaynak σ = ½(γ₀ − γₙ)·SCS, vorteks γ_TE = −½(γ₀ − γₙ)·SDS;
+        // SCS/SDS: firar kenarı açıklığının açıortaya dik/paralel izdüşümü.
+        let gx = x[0] - x[n];
+        let gy = y[0] - y[n];
+        let gap = gx.hypot(gy);
+        let chord = {
+            let xmin = x.iter().cloned().fold(f64::INFINITY, f64::min);
+            let xmax = x.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            xmax - xmin
+        };
+        let te = if gap > 1e-4 * chord {
+            // Akış aşağı açıortay: yüzey teğetlerinin ortalaması
+            let bx = 0.5 * (-tx[0] + tx[n - 1]);
+            let by = 0.5 * (-ty[0] + ty[n - 1]);
+            let scs = (bx * gy - by * gx) / gap;
+            let sds = (bx * gx + by * gy) / gap;
+            Some((scs, sds, gx / gap, gy / gap, gap))
+        } else {
+            None
+        };
+        if let Some((scs, sds, ttx, tty, h)) = te {
+            for i in 0..n {
+                let dx = xm[i] - x[n];
+                let dy = ym[i] - y[n];
+                let px = dx * ttx + dy * tty;
+                let pz = -dx * tty + dy * ttx;
+                let i0u = pz.atan2(px - h) - pz.atan2(px);
+                let i0w = 0.5 * ((px * px + pz * pz) / ((px - h) * (px - h) + pz * pz)).ln();
+                let k = 1.0 / (2.0 * PI);
+                // Birim kaynak: (u, w) = k(I0w, I0u); birim vorteks: k(I0u, −I0w)
+                let vn = |u: f64, w: f64| (u * ttx - w * tty) * nx[i] + (u * tty + w * ttx) * ny[i];
+                let vn_src = vn(k * i0w, k * i0u);
+                let vn_vor = vn(k * i0u, -k * i0w);
+                let c = 0.5 * (scs * vn_src - sds * vn_vor);
+                a[i * m] += c;
+                a[i * m + n] -= c;
+            }
+        }
+
+        // Kutta koşulu
+        a[n * m] = 1.0;
+        a[n * m + n] = 1.0;
+
+        let lu = Lu::factor(a, m).ok_or(SolveError::Singular)?;
+        let rhs = |vx: f64, vy: f64| {
+            let mut b: Vec<f64> = (0..n).map(|i| -(vx * nx[i] + vy * ny[i])).collect();
+            b.push(0.0);
+            b
+        };
+        let gamma0 = lu.solve(rhs(1.0, 0.0));
+        let gamma90 = lu.solve(rhs(0.0, 1.0));
+        Ok(PanelSolver { x, y, gamma0, gamma90 })
+    }
+
+    pub fn solve(&self, alpha_deg: f64) -> InviscidSolution {
+        let a = alpha_deg.to_radians();
+        let (ca, sa) = (a.cos(), a.sin());
+        let n = self.x.len() - 1;
+        let gamma: Vec<f64> = (0..=n).map(|k| ca * self.gamma0[k] + sa * self.gamma90[k]).collect();
+        let cp: Vec<f64> = gamma.iter().map(|g| 1.0 - g * g).collect();
+
+        // Sirkülasyon → Kutta–Joukowski: Cl = 2Γ/(V∞ c), c = 1
+        let mut circ = 0.0;
+        let (mut fx, mut fy, mut mz) = (0.0, 0.0, 0.0);
+        for j in 0..n {
+            let dx = self.x[j + 1] - self.x[j];
+            let dy = self.y[j + 1] - self.y[j];
+            let l = dx.hypot(dy);
+            circ += 0.5 * (gamma[j] + gamma[j + 1]) * l;
+            // Basınç kuvveti: dF = −Cp·n·dl, n dış normal = (dy, −dx)/l
+            // Cp panel üzerinde doğrusal değil (γ² ikinci derece); Simpson ile
+            let gm = 0.5 * (gamma[j] + gamma[j + 1]);
+            let cp_avg = (cp[j] + 4.0 * (1.0 - gm * gm) + cp[j + 1]) / 6.0;
+            let px = -cp_avg * dy;
+            let py = cp_avg * dx;
+            fx += px;
+            fy += py;
+            let xm = 0.5 * (self.x[j] + self.x[j + 1]) - 0.25;
+            let ym = 0.5 * (self.y[j] + self.y[j + 1]);
+            mz += xm * py - ym * px;
+        }
+        let cl_pressure = fy * ca - fx * sa;
+        InviscidSolution {
+            alpha_deg,
+            cl: 2.0 * circ,
+            cm: -mz,
+            cl_pressure,
+            gamma,
+            cp,
+        }
+    }
+}
+
+/// Yerel koordinatlarda (panel başlangıcı orijin, x panel boyunca, z sol
+/// normal) (px, pz) noktasında, uzunluğu L olan panel üzerindeki lineer
+/// vortisitenin hız etkisi. γ_a (başlangıç düğümü) ve γ_b (bitiş düğümü)
+/// için ayrı ayrı (u_a, w_a, u_b, w_b). Pozitif γ saat yönündedir.
+fn linear_vortex_influence(dx: f64, dy: f64, tx: f64, ty: f64, l: f64, self_panel: bool) -> (f64, f64, f64, f64) {
+    let px = dx * tx + dy * ty;
+    let pz = -dx * ty + dy * tx;
+    let (i0u, i0w) = if self_panel {
+        // Panelin kendi orta noktası: normal hız terimi sürekli (I0w = 0),
+        // teğet terim normal koşula girmez; sınır değeri π alınır.
+        (PI, 0.0)
+    } else {
+        let th1 = pz.atan2(px);
+        let th2 = pz.atan2(px - l);
+        let r1s = px * px + pz * pz;
+        let r2s = (px - l) * (px - l) + pz * pz;
+        (th2 - th1, 0.5 * (r1s / r2s).ln())
+    };
+    let i1u = px * i0u - pz * i0w;
+    let i1w = px * i0w - l + pz * i0u;
+    let k = 1.0 / (2.0 * PI);
+    let ua = k * (i0u - i1u / l);
+    let ub = k * (i1u / l);
+    let wa = -k * (i0w - i1w / l);
+    let wb = -k * (i1w / l);
+    (ua, wa, ub, wb)
+}
+
+/// Kısmi pivotlamalı LU ayrıştırması (yoğun, küçük sistemler).
+struct Lu {
+    a: Vec<f64>,
+    piv: Vec<usize>,
+    n: usize,
+}
+
+impl Lu {
+    fn factor(mut a: Vec<f64>, n: usize) -> Option<Lu> {
+        let mut piv: Vec<usize> = (0..n).collect();
+        for k in 0..n {
+            let p = (k..n).max_by(|&i, &j| a[i * n + k].abs().partial_cmp(&a[j * n + k].abs()).unwrap())?;
+            if a[p * n + k].abs() < 1e-14 {
+                return None;
+            }
+            if p != k {
+                for c in 0..n {
+                    a.swap(k * n + c, p * n + c);
+                }
+                piv.swap(k, p);
+            }
+            let d = a[k * n + k];
+            for i in k + 1..n {
+                let f = a[i * n + k] / d;
+                a[i * n + k] = f;
+                if f != 0.0 {
+                    for c in k + 1..n {
+                        a[i * n + c] -= f * a[k * n + c];
+                    }
+                }
+            }
+        }
+        Some(Lu { a, piv, n })
+    }
+
+    fn solve(&self, b: Vec<f64>) -> Vec<f64> {
+        let n = self.n;
+        let mut x: Vec<f64> = self.piv.iter().map(|&p| b[p]).collect();
+        for i in 0..n {
+            for k in 0..i {
+                x[i] -= self.a[i * n + k] * x[k];
+            }
+        }
+        for i in (0..n).rev() {
+            for k in i + 1..n {
+                x[i] -= self.a[i * n + k] * x[k];
+            }
+            x[i] /= self.a[i * n + i];
+        }
+        x
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::airfoil::naca::naca;
+
+    /// Joukowski profili: tam analitik çözüm.
+    /// ζ düzleminde merkez (−ε, μ), yarıçap a = |1 − ζ₀| olan çember,
+    /// z = ζ + 1/ζ dönüşümü. Γ = 4πV∞a·sin(α + β), β = asin(μ/a).
+    /// Cl = 8πa·sin(α + β) / c.
+    #[test]
+    fn joukowski_exact_lift() {
+        let (eps, mu): (f64, f64) = (0.08, 0.06);
+        let a = ((1.0 + eps) * (1.0 + eps) + mu * mu).sqrt();
+        let beta = (mu / a).asin();
+        let n = 400;
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        for k in 0..=n {
+            // θ = β'den başlayıp saat yönünde: firar kenarı (ζ = 1) → üst → hücum → alt
+            // ζ = 1 noktası çemberde θ = −β açısına karşılık gelir
+            let th = -beta + 2.0 * PI * (1.0 - 0.5 * (1.0 - (PI * k as f64 / n as f64).cos()));
+            let zr = -eps + a * th.cos();
+            let zi = mu + a * th.sin();
+            let r2 = zr * zr + zi * zi;
+            x.push(zr + zr / r2);
+            y.push(zi - zi / r2);
+        }
+        let xmin = x.iter().cloned().fold(f64::INFINITY, f64::min);
+        let xmax = x.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let c = xmax - xmin;
+        let xs: Vec<f64> = x.iter().map(|v| (v - xmin) / c).collect();
+        let ys: Vec<f64> = y.iter().map(|v| v / c).collect();
+        // Sivri firar kenarı çakışan nokta olarak tekrar eder; son noktayı ilkine eşitle
+        let foil = Airfoil::new("Joukowski", xs, ys).unwrap();
+        let s = PanelSolver::new(&foil).unwrap();
+        for alpha in [0.0_f64, 4.0, 8.0] {
+            // Kiriş ekseni x'e paralel olmalı: firar kenarı (2,0), hücum kenarı ön noktası
+            let exact = 8.0 * PI * a * (alpha.to_radians() + beta).sin() / c;
+            let r = s.solve(alpha);
+            let err = (r.cl - exact).abs() / exact;
+            assert!(err < 0.005, "α={alpha}: Cl={} tam={} hata={:.4}", r.cl, exact, err);
+        }
+    }
+
+    #[test]
+    fn symmetric_airfoil_zero_lift_at_zero_alpha() {
+        let a = naca("0012", 80, true).unwrap();
+        let s = PanelSolver::new(&a).unwrap();
+        let r = s.solve(0.0);
+        assert!(r.cl.abs() < 1e-10 && r.cm.abs() < 1e-10);
+    }
+
+    #[test]
+    fn circulation_and_pressure_lift_agree() {
+        let a = naca("2412", 100, true).unwrap();
+        let s = PanelSolver::new(&a).unwrap();
+        let r = s.solve(6.0);
+        assert!((r.cl - r.cl_pressure).abs() < 5e-3 * r.cl, "{} {}", r.cl, r.cl_pressure);
+    }
+}

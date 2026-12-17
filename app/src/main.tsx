@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 import "./styles.css";
 import { FixedWing, Multirotor, Vtol } from "./drawings";
 import { Lang, STRINGS, Strings, loadLang, saveLang } from "./i18n";
+import { AirfoilWorkspace } from "./airfoil";
 
 type Vehicle = "fixed" | "multirotor" | "vtol";
 
@@ -52,15 +53,39 @@ function Start({ t, onOpen }: { t: Strings; onOpen: (v: Vehicle) => void }) {
   );
 }
 
+type Tab = { key: Key; phase?: number };
+const FIXED_TABS: Tab[] = [
+  { key: "airfoil" },
+  { key: "navWing", phase: 3 },
+  { key: "navPlane", phase: 3 },
+  { key: "navPropulsion", phase: 5 },
+  { key: "navPerformance", phase: 7 },
+];
+
 function ModuleShell({ t, vehicle, onBack }: { t: Strings; vehicle: Vehicle; onBack: () => void }) {
   const v = VEHICLES.find((x) => x.id === vehicle)!;
+  const tabs = vehicle === "fixed" ? FIXED_TABS : [];
   return (
     <div class="module">
       <header>
         <button onClick={onBack}>{t.backToStart}</button>
         <strong>{t[v.name]}</strong>
       </header>
-      <main>{t.underConstruction}</main>
+      {tabs.length ? (
+        <div class="module-body">
+          <nav class="tabs">
+            {tabs.map((tab, i) => (
+              <button key={tab.key} disabled={!!tab.phase} aria-current={i === 0 ? "page" : undefined}>
+                {t[tab.key]}
+                {tab.phase && <small>{t.phase} {tab.phase}</small>}
+              </button>
+            ))}
+          </nav>
+          <AirfoilWorkspace t={t} />
+        </div>
+      ) : (
+        <main class="placeholder">{t.underConstruction}</main>
+      )}
     </div>
   );
 }

@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/gr-core", "app/src-tauri"]
+members = ["crates/gr-core", "crates/gr-api", "app/src-tauri"]
 # Linux test ortamında yalnızca çekirdek derlenir; masaüstü uygulaması CI'da Windows'ta derlenir
-default-members = ["crates/gr-core"]
+default-members = ["crates/gr-core", "crates/gr-api"]
 
 [workspace.package]
 edition = "2021"
