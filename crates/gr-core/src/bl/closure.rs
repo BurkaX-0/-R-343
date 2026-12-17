@@ -20,6 +20,13 @@ pub const CTRCON: f64 = 1.8;
 pub const CTRCEX: f64 = 3.3;
 pub const CTCON: f64 = 0.5 / (GACON * GACON * GBCON);
 
+/// Türbülanslı Cf çarpanı, deneye kalibre edilmiş (geçici, profil rüzgâr
+/// tüneli verisiyle kesinleşecek). Düz levhada: yerel Cf White (2006)
+/// bağıntısına %−4.9…−1.3, toplam sürükleme Kármán–Schoenherr'e %+1.9.
+pub const CFFAC_CALIBRATED: f64 = 1.10;
+/// XFOIL 6.99 ile aynı sonuç için
+pub const CFFAC_XFOIL: f64 = 1.0;
+
 /// Laminer H*(Hk)
 pub fn hs_lam(hk: f64) -> f64 {
     if hk < 4.35 {
@@ -68,11 +75,16 @@ pub fn hs_turb(hk: f64, rt: f64) -> f64 {
 
 /// Türbülanslı Cf(Hk, Re_θ) — Swafford profillerine uydurulmuş bağıntı
 pub fn cf_turb(hk: f64, rt: f64) -> f64 {
+    cf_turb_f(hk, rt, 1.0)
+}
+
+/// `cffac`: kalibrasyon çarpanı (XFOIL'deki CFFAC; 1.0 = XFOIL uyumlu)
+pub fn cf_turb_f(hk: f64, rt: f64, cffac: f64) -> f64 {
     let grt = rt.ln().max(3.0);
     let gex = -1.74 - 0.31 * hk;
     let arg = (-1.33 * hk).max(-20.0);
     let thk = (4.0 - hk / 0.875).tanh();
-    0.3 * arg.exp() * (grt / std::f64::consts::LN_10).powf(gex) + 1.1e-4 * (thk - 1.0)
+    cffac * 0.3 * arg.exp() * (grt / std::f64::consts::LN_10).powf(gex) + 1.1e-4 * (thk - 1.0)
 }
 
 /// Normalize duvar kayma hızı Us
@@ -90,9 +102,9 @@ pub fn cq(hs: f64, hk: f64, h: f64, rt: f64, wake: bool) -> f64 {
 
 /// Türbülanslı 2CD/H*: duvar + dış tabaka + laminer gerilme katkısı.
 /// `s` = √Cτ.
-pub fn di_turb(hk: f64, rt: f64, hs: f64, h: f64, s: f64) -> f64 {
+pub fn di_turb(hk: f64, rt: f64, hs: f64, h: f64, s: f64, cffac: f64) -> f64 {
     let u = us(hs, hk, h).min(0.98);
-    let cf = cf_turb(hk, rt);
+    let cf = cf_turb_f(hk, rt, cffac);
     // duvar katkısı, düşük Hk'de yumuşatılmış
     let hmin = 1.0 + 2.1 / rt.ln();
     let dfac = 0.5 + 0.5 * ((hk - 1.0) / (hmin - 1.0)).tanh();
