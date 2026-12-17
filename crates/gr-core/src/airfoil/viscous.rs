@@ -198,6 +198,9 @@ fn interp_st(a: &St, b: &St, f: f64) -> St {
 enum Block {
     /// Durma noktasından sonraki ilk istasyon
     Stag(usize),
+    /// Durma noktasına çok yakın düğüm (i), komşusuna (j) bağlanır:
+    /// θ_i = θ_j, m_i = m_j·ξ_i/ξ_j (durma noktasında m → 0 doğrusal)
+    Tie(usize, usize),
     /// Aralık (önceki, bu), bölge bilgisiyle
     Interval(usize, usize),
     /// İzin ilk istasyonu: üst firar kenarı, alt firar kenarı, iz
@@ -243,7 +246,11 @@ impl Problem {
                 let a = &s[i];
                 let c = closure(a, Regime::Laminar, nu, cf);
                 let t0 = (0.075 * nu * a.xi.max(1e-12) / a.ue.abs().max(1e-9)).sqrt();
-                [(a.th / t0).ln(), c.hk - 2.216, a.z]
+                [(a.th / t0).ln(), c.h - 2.216, a.z]
+            }
+            Block::Tie(i, j) => {
+                let (a, b) = (&s[i], &s[j]);
+                [a.th / b.th - 1.0, (a.m - b.m * a.xi / b.xi) / b.m.abs().max(1e-12), a.z]
             }
             Block::WakeStart(u, l, w) => {
                 let (su, sl, sw) = (&s[u], &s[l], &s[w]);
@@ -293,6 +300,7 @@ impl Problem {
     fn deps(blk: Block) -> Vec<usize> {
         match blk {
             Block::Stag(i) => vec![i],
+            Block::Tie(i, j) => vec![i, j],
             Block::Interval(a, b) => vec![a, b],
             Block::WakeStart(u, l, w) => vec![u, l, w],
         }
@@ -301,6 +309,7 @@ impl Problem {
     fn owner(blk: Block) -> usize {
         match blk {
             Block::Stag(i) => i,
+            Block::Tie(i, _) => i,
             Block::Interval(_, b) => b,
             Block::WakeStart(_, _, w) => w,
         }
@@ -635,11 +644,23 @@ pub fn solve_viscous_from(
 
     let mut converged = false;
     let mut iters = 0;
+    // "durma noktasına çok yakın" kararı, histerezisli (yüzey başına)
+    let mut near_flag = [false, false];
     for it in 0..opts.max_iter {
         iters = it + 1;
         // Durma noktası ve istasyon düzeni
         let g = gamma_of(&mm, k);
-        let (k_new, s_new) = find_stag(&g);
+        let (mut k_new, mut s_new) = find_stag(&g);
+        // Histerezis: durma noktası komşu panele, ortak düğüme çok yakın
+        // geçtiyse (panel boyunun %20'si) eski panelde kal; düğüm üzerinde
+        // salınımı önler (ör. simetrik profil, α = 0)
+        if it > 0 && k_new.abs_diff(k) == 1 {
+            let shared = if k_new > k { sarc[k + 1] } else { sarc[k] };
+            if (s_new - shared).abs() < 0.2 * asm.len[k] {
+                k_new = k;
+                s_new = s_new.clamp(sarc[k] + 1e-3 * asm.len[k], sarc[k + 1] - 1e-3 * asm.len[k]);
+            }
+        }
         if k_new != k {
             // taraf değiştiren düğümü durma noktası değerleriyle başlat
             let moved: Vec<usize> = if k_new > k { (k + 1..=k_new).collect() } else { (k_new + 1..=k).collect() };
@@ -675,11 +696,15 @@ pub fn solve_viscous_from(
 
         // Bölgeler: laminer → (N ≥ Ncrit veya zorlanmış) türbülanslı, firar kenarında zorunlu
         let sides: [Vec<usize>; 2] = [(0..=k).rev().collect(), (k + 1..np).collect()];
-        for side in &sides {
+        for (q, side) in sides.iter().enumerate() {
+            let r = xi[side[0]] / (xi[side[1]] - xi[side[0]]);
+            near_flag[q] = if near_flag[q] { r < 0.4 } else { r < 0.2 };
+        }
+        for (sidx, side) in sides.iter().enumerate() {
             let mut turb = false;
             for q in 0..side.len() {
                 let i = side[q];
-                let near = xi[side[0]] < 0.3 * (xi[side[1]] - xi[side[0]]);
+                let near = near_flag[sidx];
                 if q == 0 || (q == 1 && near) {
                     regime[i] = Regime::Laminar;
                     if q == 1 {
@@ -728,11 +753,11 @@ pub fn solve_viscous_from(
         // benzerlik koşuluyla ayrık çözülür (ue ≈ 0 civarında işaret
         // değişiminin denklemi pürüzlü yapmasını önler).
         let mut blocks = vec![];
-        for side in &sides {
-            let near = xi[side[0]] < 0.3 * (xi[side[1]] - xi[side[0]]);
+        for (sidx, side) in sides.iter().enumerate() {
+            let near = near_flag[sidx];
             let q0 = usize::from(near);
             if near {
-                blocks.push(Block::Stag(side[0]));
+                blocks.push(Block::Tie(side[0], side[1]));
             }
             blocks.push(Block::Stag(side[q0]));
             for q in q0 + 1..side.len() {
@@ -755,12 +780,16 @@ pub fn solve_viscous_from(
         }
         prob.blocks = blocks;
 
+        let t_a = std::time::Instant::now();
         // D matrisi (ue_i'nin m_j'ye duyarlılığı) — sütun sütun
         let dmat = build_d(&asm, &gmat, &wm, k, n, nw, nwp, ns, &warc);
 
         // Artıklar ve Jacobian
         let stations: Vec<St> = (0..nn).map(|i| St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] }).collect();
         let nv = 3 * nn;
+        // Sütun sırası: önce seyrek yerel değişkenler (θ, z), sonra yoğun m'ler
+        // (LU'da dolgu oluşmaz; yoğun kısım nn×nn'ye iner)
+        let col = |d: usize, v: usize| if v == 1 { 2 * nn + d } else { 2 * d + v / 2 };
         let mut jac = vec![0.0; nv * nv];
         let mut res = vec![0.0; nv];
         for &blk in &prob.blocks {
@@ -784,7 +813,7 @@ pub fn solve_viscous_from(
                     }
                     let r1 = prob.residual(blk, &st);
                     for e in 0..3 {
-                        jac[(row + e) * nv + 3 * d + v] += (r1[e] - r0[e]) / h;
+                        jac[(row + e) * nv + col(d, v)] += (r1[e] - r0[e]) / h;
                     }
                 }
                 // ue üzerinden: ∂R/∂ue_d · D[d][j] → m_j sütunlarına
@@ -797,7 +826,7 @@ pub fn solve_viscous_from(
                     if dr != 0.0 {
                         let jrow = &mut jac[(row + e) * nv..(row + e + 1) * nv];
                         for j in 0..nn {
-                            jrow[3 * j + 1] += dr * dmat[d * nn + j];
+                            jrow[2 * nn + j] += dr * dmat[d * nn + j];
                         }
                     }
                 }
@@ -823,7 +852,7 @@ pub fn solve_viscous_from(
                 let mut worst: (f64, usize, f64, f64) = (0.0, 0, 0.0, 0.0);
                 for q in 0..nv {
                     let fd = (r1[q] - r0[q]) / h;
-                    let an = jac[q * nv + 3 * j + 1];
+                    let an = jac[q * nv + 2 * nn + j];
                     let e = (fd - an).abs() / (fd.abs().max(an.abs()).max(1e-3));
                     if e > worst.0 {
                         worst = (e, q, fd, an);
@@ -840,12 +869,13 @@ pub fn solve_viscous_from(
                 eprintln!("  NaN: artık düğümleri {:?} jac {} D {}", &bad_r[..bad_r.len().min(8)], bad_j, bad_d);
             }
         }
+        let t_b = std::time::Instant::now();
         let jac_dbg = if std::env::var("GR_DEBUG").is_ok() { jac.clone() } else { vec![] };
         let Some(lu) = Lu::factor(jac, nv) else {
             if std::env::var("GR_DEBUG").is_ok() {
                 eprintln!("  LU tekil (it={it})");
             let zr: Vec<usize> = (0..nv).filter(|&q| (0..nv).all(|c| jac_dbg[q * nv + c] == 0.0)).collect();
-            let zc: Vec<usize> = (0..nv).filter(|&c| (0..nv).all(|q| jac_dbg[q * nv + c] == 0.0)).collect();
+            let zc: Vec<usize> = (0..nv).filter(|&c| (0..nv).all(|q| jac_dbg[q * nv + c] == 0.0)).collect(); // (permütasyonlu sütun)
             eprintln!("  sıfır satır {:?} sıfır sütun {:?}", zr.iter().map(|q| (q / 3, q % 3)).collect::<Vec<_>>(), zc.iter().map(|q| (q / 3, q % 3)).collect::<Vec<_>>());
             for &i in &[0usize, 1, n - 1, n, np] {
                 eprintln!("  node {i} reg={:?} ue={:+.4e} th={:.3e} m={:.3e} z={:.3e} xi={:.4e}", regime[i], ue[i], th[i], mm[i], zz[i], xi[i]);
@@ -853,7 +883,15 @@ pub fn solve_viscous_from(
             }
             break;
         };
-        let dx = lu.solve(res.iter().map(|v| -v).collect());
+        let dxp = lu.solve(res.iter().map(|v| -v).collect());
+        // sütun sırasından düğüm sırasına (θ, m, z)
+        let mut dx = vec![0.0; nv];
+        for d in 0..nn {
+            for v in 0..3 {
+                dx[3 * d + v] = dxp[col(d, v)];
+            }
+        }
+        if std::env::var("GR_TIME").is_ok() { eprintln!("jac {:.3}s lu {:.3}s", (t_b - t_a).as_secs_f64(), t_b.elapsed().as_secs_f64()); }
 
         // Sönümleme (XFOIL'deki gibi bağıl değişim sınırları)
         let mut rlx: f64 = 1.0;
