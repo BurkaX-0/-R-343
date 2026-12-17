@@ -1,0 +1,60 @@
+# Yol Haritası (çalışma adı: aero-app — isim kesinleşince değişecek)
+
+XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi yalnızca tanıtım + indirme linki.
+
+## Teknoloji kararı (öneri)
+- **Masaüstü:** Tauri (küçük kurulum, Windows/macOS/Linux)
+- **Arayüz:** TypeScript + React; grafikler: Plotly/uPlot; 3D: Three.js
+- **Çözücü çekirdeği:** Rust (hızlı, bellek güvenli, Tauri ile doğal); her çözücü ayrı modül + birim testleri
+- **Doğrulama:** Her çözücü için referans veri seti (XFOIL, UIUC tünel verisi, analitik çözümler) ve otomatik karşılaştırma testleri. Hata payı raporlanır.
+
+## Aşamalar
+
+### Faz 0: Altyapı
+- Repo, Tauri iskeleti, CI (otomatik test + derleme)
+- Birim sistemi (SI ⇄ imperial), proje dosya formatı (kaydet/aç, geri al/yinele)
+- Doğrulama çerçevesi (referans veri → test → rapor)
+
+### Faz 1: Giriş ekranı
+- Seçim: **Sabit kanat** / **Multirotor (dron)** / **VTOL**
+- Son projeler, yeni proje sihirbazı
+
+### Faz 2: Profil (airfoil) modülü
+- İçe aktarma (Selig/Lednicer, UIUC), NACA 4/5 üretici, profil düzenleme (kamber, kalınlık, flap, yeniden panelleme)
+- İnviskid panel yöntemi (lineer vorteks), viskoz sınır tabakası + eᴺ geçiş, viskoz-inviskid etkileşim
+- Polar üretimi (α, Re, Mach, Ncrit taraması), Cp ve sınır tabakası grafikleri
+- XFLR5 sorunlarına çözüm: yakınsamama tespiti ve otomatik kurtarma, stall bölgesi uyarıları
+- ✅ Doğrulama: XFOIL ve tünel verisiyle karşılaştırma
+
+### Faz 3: Kanat ve uçak geometrisi + aerodinamik
+- Çok bölmeli kanat (kiriş, ok açısı, dihedral, burulma), yatay/dikey kuyruk, gövde
+- Çözücüler: LLT (doğrusal olmayan), VLM, 3D panel
+- 3D görünüm: Cp dağılımı, iz, ağırlık merkezi, nötr nokta
+- Statik stabilite: nötr nokta, statik marj, trim
+- ✅ Doğrulama: eliptik kanat analitik çözümü, yayınlanmış VLM/tünel verisi
+
+### Faz 4: Dinamik stabilite ve kontrol
+- Stabilite türevleri, modlar (fugoid, kısa periyot, dutch roll, spiral, roll), kontrol yüzeyi etkinliği
+
+### Faz 5: İtki sistemi çekirdeği (eCalc tarafı)
+- Motor modeli (Kv, Rm, I0, sıcaklık), ESC, batarya (iç direnç, deşarj eğrisi, sıcaklık)
+- Pervane: BEMT + ölçüm verisi (UIUC/APC), kendi veritabanımız (kopya veri yok)
+- Isınma/aşırı akım uyarıları
+
+### Faz 6: Multirotor modülü
+- Hover/maksimum itki, uçuş süresi, menzil, itki/ağırlık, verim haritaları, uyarılar
+
+### Faz 7: Sabit kanat performansı
+- Faz 3 sürüklemesi + Faz 5 itkisi birlikte: maks. hız, tırmanma, menzil/dayanıklılık, kalkış mesafesi, uçuş zarfı
+
+### Faz 8: VTOL birleşik analiz
+- Hover + geçiş + seyir, görev profili ve enerji bütçesi
+
+### Faz 9: Çıktılar
+- Rapor (PDF), CSV, profil DXF/DAT (SolidWorks'e aktarım), Türkçe/İngilizce arayüz
+
+### Faz 10: Yayın
+- Windows yükleyici, otomatik güncelleme, tanıtım sitesi + indirme linki
+
+## Çalışma kuralı
+Her faz küçük görevlere bölünür → önce test → kod → doğrulama → commit. Bir faz doğrulanmadan bir sonrakine geçilmez.
