@@ -118,6 +118,11 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
             <span>{t.alpha}</span>
             <input type="number" step={0.5} value={alpha} onInput={(e) => setAlpha(Number(e.currentTarget.value))} />
           </label>
+          {result && foil && (
+            <p class="result-head">
+              {foil.name}, α = {num(result.alpha, 2)}°
+            </p>
+          )}
           {result && (
             <dl class="readout big">
               <dt>
@@ -138,6 +143,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
       <div class="plots">
         {foil && (
           <Plot
+            title={`${foil.name}: ${t.geometry.toLowerCase()}`}
             height={220}
             equalAspect
             xLabel="x/c"
@@ -147,6 +153,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
         )}
         {foil && result && (
           <Plot
+            title={`${foil.name}: Cp, α = ${num(result.alpha, 2)}°, ${t.inviscidShort}`}
             height={360}
             invertY
             xLabel="x/c"

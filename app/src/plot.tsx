@@ -13,6 +13,8 @@ export interface Series {
 }
 
 interface Props {
+  /** Grafik başlığı: profil adı ve koşullar (ör. "NACA 2412 · α = 4°") */
+  title?: string;
   series: Series[];
   xLabel?: string;
   yLabel?: string;
@@ -53,7 +55,7 @@ function extent(series: Series[], key: "x" | "y"): [number, number] {
   return [lo - pad, hi + pad];
 }
 
-export function Plot({ series, xLabel, yLabel, invertY, equalAspect, height, xDomain, yDomain }: Props) {
+export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, height, xDomain, yDomain }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const clipId = useRef(`plotclip${++clipCounter}`).current;
@@ -92,6 +94,7 @@ export function Plot({ series, xLabel, yLabel, invertY, equalAspect, height, xDo
 
   return (
     <div ref={ref} class="plot">
+      {title && <p class="plot-title">{title}</p>}
       <svg width={width} height={height} role="img" aria-label={yLabel && xLabel ? `${yLabel} – ${xLabel}` : undefined}>
         <g class="grid">
           {xt.map((v) => (

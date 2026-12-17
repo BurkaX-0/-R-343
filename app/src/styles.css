@@ -196,3 +196,6 @@ button { font: inherit; color: inherit; }
 .plot .plot-frame { fill: none; stroke: var(--ink-2); stroke-width: 0.8; }
 .plot .ticks text, .plot .legend text { fill: var(--ink-2); font-size: 11px; }
 .plot .axis-label { fill: var(--ink); font-size: 12px; }
+
+.plot-title { margin: 0 0 4px; font-weight: 600; }
+.result-head { margin: 0 0 6px; color: var(--ink-2); }
