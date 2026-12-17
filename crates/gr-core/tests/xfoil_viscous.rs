@@ -74,3 +74,24 @@ fn friction_drag_matches_xfoil_dump() {
     println!("Cdf ΓR {:.5}  XFOIL döküm {:.5}", r.cdf, xf);
     assert!((r.cdf - xf).abs() / xf < 0.01);
 }
+
+/// Düşük Re (İHA aralığı): NACA 2412 ve 4415, Re = 1e5 ve 3e5, α = −2…10°.
+/// Laminer ayrılma kabarcıkları geçişi belirler. XFOIL polar dosyaları:
+/// `lr_<profil>_<Re>.txt`.
+#[test]
+fn low_reynolds_polars_match_xfoil() {
+    for (f, re) in [("2412", "1e5"), ("4415", "1e5"), ("2412", "3e5"), ("4415", "3e5")] {
+        let foil = parse_dat(&std::fs::read_to_string(format!("{DATA}/n{f}.dat")).unwrap()).unwrap();
+        let refp = polar(&format!("lr_{f}_{re}.txt"));
+        let mut o = ViscousOptions::new(re.parse().unwrap());
+        o.cffac = 1.0;
+        let alphas: Vec<f64> = refp.iter().map(|r| r[0]).collect();
+        for (r, x) in solve_polar(&foil, &alphas, &o).iter().zip(&refp) {
+            let r = r.as_ref().unwrap();
+            assert!(r.converged, "NACA {f} Re {re} α={} yakınsamadı", x[0]);
+            assert!((r.cl - x[1]).abs() < 0.02, "NACA {f} Re {re} α={}: Cl {} / {}", x[0], r.cl, x[1]);
+            assert!((r.cd - x[2]).abs() / x[2] < 0.03, "NACA {f} Re {re} α={}: Cd {} / {}", x[0], r.cd, x[2]);
+            assert!((r.xtr_upper - x[5]).abs() < 0.01, "NACA {f} Re {re} α={}: xtr", x[0]);
+        }
+    }
+}
