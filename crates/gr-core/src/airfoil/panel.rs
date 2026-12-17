@@ -25,26 +25,30 @@ pub struct InviscidSolution {
     pub cp: Vec<f64>,
 }
 
-pub struct PanelSolver {
+/// Panel geometrisi ve viskoz olmayan sistem matrisi (LU ayrıştırılmış).
+pub(crate) struct Assembly {
     pub x: Vec<f64>,
     pub y: Vec<f64>,
-    gamma0: Vec<f64>,
-    gamma90: Vec<f64>,
+    /// panel sayısı
+    pub n: usize,
+    pub len: Vec<f64>,
+    pub tx: Vec<f64>,
+    pub ty: Vec<f64>,
+    pub xm: Vec<f64>,
+    pub ym: Vec<f64>,
+    pub nx: Vec<f64>,
+    pub ny: Vec<f64>,
+    /// Küt firar kenarı paneli: (SCS, SDS, birim teğet x, y, uzunluk)
+    pub te: Option<(f64, f64, f64, f64, f64)>,
+    pub lu: Lu,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum SolveError {
-    Singular,
-}
-
-impl PanelSolver {
+impl Assembly {
     pub fn new(airfoil: &Airfoil) -> Result<Self, SolveError> {
         let x = airfoil.x.clone();
         let y = airfoil.y.clone();
-        let n = x.len() - 1; // panel sayısı
-        let m = n + 1; // bilinmeyen sayısı
-
-        // Panel geometrisi
+        let n = x.len() - 1;
+        let m = n + 1;
         let mut len = vec![0.0; n];
         let mut tx = vec![0.0; n];
         let mut ty = vec![0.0; n];
@@ -63,16 +67,6 @@ impl PanelSolver {
         let nx: Vec<f64> = ty.clone();
         let ny: Vec<f64> = tx.iter().map(|v| -v).collect();
 
-        let mut a = vec![0.0; m * m];
-        for i in 0..n {
-            for j in 0..n {
-                let (ua, wa, ub, wb) = linear_vortex_influence(xm[i] - x[j], ym[i] - y[j], tx[j], ty[j], len[j], i == j);
-                // yerel (u,w) → küresel; yerel z = sol normal (−ty, tx)
-                let to_n = |u: f64, w: f64| (u * tx[j] - w * ty[j]) * nx[i] + (u * ty[j] + w * tx[j]) * ny[i];
-                a[i * m + j] += to_n(ua, wa);
-                a[i * m + j + 1] += to_n(ub, wb);
-            }
-        }
         // Küt firar kenarı paneli (Drela, XFOIL TECALC): düğüm n → düğüm 0.
         // Kaynak σ = ½(γ₀ − γₙ)·SCS, vorteks γ_TE = −½(γ₀ − γₙ)·SDS;
         // SCS/SDS: firar kenarı açıklığının açıortaya dik/paralel izdüşümü.
@@ -85,47 +79,108 @@ impl PanelSolver {
             xmax - xmin
         };
         let te = if gap > 1e-4 * chord {
-            // Akış aşağı açıortay: yüzey teğetlerinin ortalaması
             let bx = 0.5 * (-tx[0] + tx[n - 1]);
             let by = 0.5 * (-ty[0] + ty[n - 1]);
-            let scs = (bx * gy - by * gx) / gap;
-            let sds = (bx * gx + by * gy) / gap;
-            Some((scs, sds, gx / gap, gy / gap, gap))
+            Some(((bx * gy - by * gx) / gap, (bx * gx + by * gy) / gap, gx / gap, gy / gap, gap))
         } else {
             None
         };
-        if let Some((scs, sds, ttx, tty, h)) = te {
-            for i in 0..n {
-                let dx = xm[i] - x[n];
-                let dy = ym[i] - y[n];
-                let px = dx * ttx + dy * tty;
-                let pz = -dx * tty + dy * ttx;
-                let i0u = pz.atan2(px - h) - pz.atan2(px);
-                let i0w = 0.5 * ((px * px + pz * pz) / ((px - h) * (px - h) + pz * pz)).ln();
-                let k = 1.0 / (2.0 * PI);
-                // Birim kaynak: (u, w) = k(I0w, I0u); birim vorteks: k(I0u, −I0w)
-                let vn = |u: f64, w: f64| (u * ttx - w * tty) * nx[i] + (u * tty + w * ttx) * ny[i];
-                let vn_src = vn(k * i0w, k * i0u);
-                let vn_vor = vn(k * i0u, -k * i0w);
-                let c = 0.5 * (scs * vn_src - sds * vn_vor);
-                a[i * m] += c;
-                a[i * m + n] -= c;
+
+        let mut asm = Assembly { x, y, n, len, tx, ty, xm, ym, nx, ny, te, lu: Lu { a: vec![], piv: vec![], n: 0 } };
+        let mut a = vec![0.0; m * m];
+        for i in 0..n {
+            let v = asm.vortex_unit_velocity(asm.xm[i], asm.ym[i], Some(i));
+            for (k, (vx, vy)) in v.into_iter().enumerate() {
+                a[i * m + k] = vx * asm.nx[i] + vy * asm.ny[i];
             }
         }
-
         // Kutta koşulu
         a[n * m] = 1.0;
         a[n * m + n] = 1.0;
+        asm.lu = Lu::factor(a, m).ok_or(SolveError::Singular)?;
+        Ok(asm)
+    }
 
-        let lu = Lu::factor(a, m).ok_or(SolveError::Singular)?;
+    /// (px, py) noktasında, her düğümdeki birim γ'nın oluşturduğu hız
+    /// (n+1 eleman). `on_panel`: nokta o panelin orta noktasıysa.
+    /// Firar kenarı panelinin γ₀ ve γₙ'ye bağlı katkısı dahildir.
+    pub fn vortex_unit_velocity(&self, px: f64, py: f64, on_panel: Option<usize>) -> Vec<(f64, f64)> {
+        let n = self.n;
+        let mut v = vec![(0.0, 0.0); n + 1];
+        for j in 0..n {
+            let (ua, wa, ub, wb) =
+                linear_vortex_influence(px - self.x[j], py - self.y[j], self.tx[j], self.ty[j], self.len[j], on_panel == Some(j));
+            let (tx, ty) = (self.tx[j], self.ty[j]);
+            // yerel (u,w) → küresel; yerel z = sol normal (−ty, tx)
+            v[j].0 += ua * tx - wa * ty;
+            v[j].1 += ua * ty + wa * tx;
+            v[j + 1].0 += ub * tx - wb * ty;
+            v[j + 1].1 += ub * ty + wb * tx;
+        }
+        if let Some((scs, sds, ttx, tty, h)) = self.te {
+            let (us, ws) = uniform_panel(px - self.x[n], py - self.y[n], ttx, tty, h, false);
+            // birim kaynak (u,w) = k(I0w, I0u); birim vorteks k(I0u, −I0w)
+            let src = (us * ttx - ws * tty, us * tty + ws * ttx);
+            let (uv, wv) = (ws, -us);
+            let vor = (uv * ttx - wv * tty, uv * tty + wv * ttx);
+            let cx = 0.5 * (scs * src.0 - sds * vor.0);
+            let cy = 0.5 * (scs * src.1 - sds * vor.1);
+            v[0].0 += cx;
+            v[0].1 += cy;
+            v[n].0 -= cx;
+            v[n].1 -= cy;
+        }
+        v
+    }
+}
+
+/// Düzgün dağılımlı birim kaynak paneli: yerel (u, w) hızı.
+/// Başlangıç noktası orijin, teğet (tx, ty), uzunluk l. `self_mid`: nokta
+/// panelin kendi orta noktası (asıl değer: u = 0, w = 0).
+pub(crate) fn uniform_panel(dx: f64, dy: f64, tx: f64, ty: f64, l: f64, self_mid: bool) -> (f64, f64) {
+    if self_mid {
+        return (0.0, 0.0);
+    }
+    let px = dx * tx + dy * ty;
+    let pz = -dx * ty + dy * tx;
+    let i0u = pz.atan2(px - l) - pz.atan2(px);
+    let i0w = 0.5 * ((px * px + pz * pz) / ((px - l) * (px - l) + pz * pz)).ln();
+    let k = 1.0 / (2.0 * PI);
+    (k * i0w, k * i0u)
+}
+
+/// Birim kaynak panelinin küresel hızı
+pub(crate) fn source_velocity(x1: f64, y1: f64, x2: f64, y2: f64, px: f64, py: f64, self_mid: bool) -> (f64, f64) {
+    let l = (x2 - x1).hypot(y2 - y1);
+    let (tx, ty) = ((x2 - x1) / l, (y2 - y1) / l);
+    let (u, w) = uniform_panel(px - x1, py - y1, tx, ty, l, self_mid);
+    (u * tx - w * ty, u * ty + w * tx)
+}
+
+pub struct PanelSolver {
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    gamma0: Vec<f64>,
+    gamma90: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SolveError {
+    Singular,
+}
+
+impl PanelSolver {
+    pub fn new(airfoil: &Airfoil) -> Result<Self, SolveError> {
+        let asm = Assembly::new(airfoil)?;
+        let n = asm.n;
         let rhs = |vx: f64, vy: f64| {
-            let mut b: Vec<f64> = (0..n).map(|i| -(vx * nx[i] + vy * ny[i])).collect();
+            let mut b: Vec<f64> = (0..n).map(|i| -(vx * asm.nx[i] + vy * asm.ny[i])).collect();
             b.push(0.0);
             b
         };
-        let gamma0 = lu.solve(rhs(1.0, 0.0));
-        let gamma90 = lu.solve(rhs(0.0, 1.0));
-        Ok(PanelSolver { x, y, gamma0, gamma90 })
+        let gamma0 = asm.lu.solve(rhs(1.0, 0.0));
+        let gamma90 = asm.lu.solve(rhs(0.0, 1.0));
+        Ok(PanelSolver { x: asm.x, y: asm.y, gamma0, gamma90 })
     }
 
     pub fn solve(&self, alpha_deg: f64) -> InviscidSolution {
@@ -196,14 +251,14 @@ fn linear_vortex_influence(dx: f64, dy: f64, tx: f64, ty: f64, l: f64, self_pane
 }
 
 /// Kısmi pivotlamalı LU ayrıştırması (yoğun, küçük sistemler).
-struct Lu {
+pub(crate) struct Lu {
     a: Vec<f64>,
     piv: Vec<usize>,
     n: usize,
 }
 
 impl Lu {
-    fn factor(mut a: Vec<f64>, n: usize) -> Option<Lu> {
+    pub(crate) fn factor(mut a: Vec<f64>, n: usize) -> Option<Lu> {
         let mut piv: Vec<usize> = (0..n).collect();
         for k in 0..n {
             let p = (k..n).max_by(|&i, &j| a[i * n + k].abs().partial_cmp(&a[j * n + k].abs()).unwrap())?;
@@ -230,7 +285,7 @@ impl Lu {
         Some(Lu { a, piv, n })
     }
 
-    fn solve(&self, b: Vec<f64>) -> Vec<f64> {
+    pub(crate) fn solve(&self, b: Vec<f64>) -> Vec<f64> {
         let n = self.n;
         let mut x: Vec<f64> = self.piv.iter().map(|&p| b[p]).collect();
         for i in 0..n {
