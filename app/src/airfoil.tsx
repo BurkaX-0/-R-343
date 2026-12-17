@@ -1,25 +1,73 @@
-// Profil çalışma alanı: geometri tanımı + viskoz olmayan analiz.
-import { useEffect, useMemo, useState } from "preact/hooks";
-import { AirfoilData, InviscidResult, call } from "./api";
-import { Plot } from "./plot";
+// Profil çalışma alanı: geometri, viskoz olmayan / viskoz analiz, polarlar.
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { AirfoilData, InviscidResult, PolarPoint, ViscousResult, call } from "./api";
+import { Plot, Series } from "./plot";
 import { Strings } from "./i18n";
 
 // Tipografik eksi işareti (U+2212)
 const num = (v: number, d: number) => v.toFixed(d).replace("-", "\u2212");
 const pct = (v: number) => `${num(v * 100, 2)} %`;
+/** 1000000 → "1·10⁶" */
+const SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+export function fmtRe(re: number): string {
+  if (!(re > 0)) return "—";
+  const e = Math.floor(Math.log10(re));
+  const m = re / 10 ** e;
+  return `${m.toFixed(2).replace(/\.?0+$/, "")}·10${String(e).split("").map((c) => SUP[+c]).join("")}`;
+}
+const parseNum = (s: string) => Number(s.trim().replace(",", "."));
+
+const POLAR_COLORS = ["#2a5c8a", "#d4461a", "#3d7a4a", "#7a5899", "#8a6a1c", "#1e2833"];
+
+type Mode = "inviscid" | "viscous";
+type View = "point" | "polar";
+type BlQty = "cf" | "hk" | "theta" | "dstar" | "ue";
+
+interface StoredPolar {
+  label: string;
+  color: string;
+  pts: PolarPoint[];
+}
 
 export function AirfoilWorkspace({ t }: { t: Strings }) {
+  // ---- geometri ----
   const [designation, setDesignation] = useState("2412");
   const [vertical, setVertical] = useState(false);
   const [closedTe, setClosedTe] = useState(false);
   const [panels, setPanels] = useState(160);
   const [fileText, setFileText] = useState<string | null>(null);
   const [foil, setFoil] = useState<AirfoilData | null>(null);
+  // ---- analiz ----
+  const [mode, setMode] = useState<Mode>("viscous");
+  const [view, setView] = useState<View>("point");
   const [alpha, setAlpha] = useState(4);
-  const [result, setResult] = useState<InviscidResult | null>(null);
+  const [reText, setReText] = useState("1e6");
+  const [ncrit, setNcrit] = useState(9);
+  const [xtrU, setXtrU] = useState(1);
+  const [xtrL, setXtrL] = useState(1);
+  const [xfoilMode, setXfoilMode] = useState(false);
+  const [inv, setInv] = useState<InviscidResult | null>(null);
+  const [visc, setVisc] = useState<ViscousResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [blQty, setBlQty] = useState<BlQty>("cf");
+  // ---- Re hesaplayıcı ----
+  const [showReCalc, setShowReCalc] = useState(false);
+  const [chord, setChord] = useState(0.25);
+  const [speed, setSpeed] = useState(15);
+  const [altitude, setAltitude] = useState(0);
+  const [reCalc, setReCalc] = useState<number | null>(null);
+  // ---- polar ----
+  const [aFrom, setAFrom] = useState(-4);
+  const [aTo, setATo] = useState(12);
+  const [aStep, setAStep] = useState(1);
+  const [polars, setPolars] = useState<StoredPolar[]>([]);
+  const [polarBusy, setPolarBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const reqId = useRef(0);
 
-  // Geometri
+  const re = parseNum(reText);
+  const reValid = Number.isFinite(re) && re >= 1e3 && re <= 1e9;
+
   useEffect(() => {
     const req = fileText
       ? call<AirfoilData>("load_dat", { text: fileText, panels })
@@ -27,13 +75,36 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     req.then((f) => (setFoil(f), setError(null))).catch((e) => setError(String(e.message ?? e)));
   }, [designation, vertical, closedTe, panels, fileText]);
 
-  // Analiz
+  const viscArgs = () => ({ x: foil!.x, y: foil!.y, re, ncrit, xtrUpper: xtrU, xtrLower: xtrL, xfoilMode });
+
+  // Tek nokta analizi (girdiler değişince, kısa gecikmeyle)
   useEffect(() => {
     if (!foil || !Number.isFinite(alpha)) return;
-    call<InviscidResult[]>("inviscid", { x: foil.x, y: foil.y, alphas: [alpha] })
-      .then((r) => (setResult(r[0]), setError(null)))
-      .catch((e) => setError(String(e.message ?? e)));
-  }, [foil, alpha]);
+    const id = ++reqId.current;
+    const timer = setTimeout(() => {
+      if (mode === "inviscid") {
+        call<InviscidResult[]>("inviscid", { x: foil.x, y: foil.y, alphas: [alpha] })
+          .then((r) => id === reqId.current && (setInv(r[0]), setVisc(null), setError(null)))
+          .catch((e) => setError(String(e.message ?? e)));
+      } else {
+        if (!reValid) return;
+        setBusy(true);
+        call<ViscousResult>("viscous", { ...viscArgs(), alpha })
+          .then((r) => id === reqId.current && (setVisc(r), setInv(null), setError(null)))
+          .catch((e) => setError(String(e.message ?? e)))
+          .finally(() => id === reqId.current && setBusy(false));
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [foil, alpha, mode, reText, ncrit, xtrU, xtrL, xfoilMode]);
+
+  // Re hesaplayıcı
+  useEffect(() => {
+    if (!showReCalc) return;
+    call<{ kinematicViscosity: number }>("atmosphere", { altitudeM: altitude })
+      .then((a) => setReCalc((speed * chord) / a.kinematicViscosity))
+      .catch(() => setReCalc(null));
+  }, [showReCalc, chord, speed, altitude]);
 
   const le = useMemo(() => (foil ? foil.x.indexOf(Math.min(...foil.x)) : 0), [foil]);
 
@@ -42,15 +113,117 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     if (f) setFileText(await f.text());
   };
 
-  const exportDat = async () => {
-    if (!foil) return;
-    const text = await call<string>("export_dat", { name: foil.name, x: foil.x, y: foil.y });
+  const download = (text: string, name: string) => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    a.download = `${foil.name.replace(/[^A-Za-z0-9_-]+/g, "_")}.dat`;
+    a.download = name;
     a.click();
     URL.revokeObjectURL(a.href);
   };
+  const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]+/g, "_");
+
+  const exportDat = async () => {
+    if (!foil) return;
+    download(await call<string>("export_dat", { name: foil.name, x: foil.x, y: foil.y }), `${safe(foil.name)}.dat`);
+  };
+
+  const conditions = () => `Re = ${fmtRe(re)}, Ncrit = ${ncrit}${xfoilMode ? ", XFOIL" : ""}`;
+
+  const runPolar = () => {
+    if (!foil || !reValid || aStep <= 0 || aTo < aFrom) return;
+    const alphas: number[] = [];
+    for (let a = aFrom; a <= aTo + 1e-9 && alphas.length < 200; a += aStep) alphas.push(Math.round(a * 1000) / 1000);
+    setPolarBusy(true);
+    call<PolarPoint[]>("polar", { ...viscArgs(), alphas })
+      .then((pts) => {
+        setPolars((ps) => {
+          const label = `${foil.name}, ${conditions()}`;
+          const rest = ps.filter((p) => p.label !== label);
+          const used = new Set(rest.map((p) => p.color));
+          const color = POLAR_COLORS.find((c) => !used.has(c)) ?? POLAR_COLORS[rest.length % POLAR_COLORS.length];
+          return [...rest, { label, color, pts }].slice(-6);
+        });
+        setView("polar");
+        setError(null);
+      })
+      .catch((e) => setError(String(e.message ?? e)))
+      .finally(() => setPolarBusy(false));
+  };
+
+  const exportPolarCsv = () => {
+    const rows = ["polar,alpha,cl,cd,cdp,cm,xtr_upper,xtr_lower,converged"];
+    for (const p of polars)
+      for (const q of p.pts)
+        rows.push([`"${p.label}"`, q.alpha, q.cl, q.cd, q.cdp, q.cm, q.xtrUpper, q.xtrLower, q.converged].join(","));
+    download(rows.join("\n"), "polars.csv");
+  };
+
+  // ---- grafik serileri ----
+  const cpSeries: Series[] = [];
+  if (foil && mode === "inviscid" && inv) {
+    cpSeries.push({ x: foil.x.slice(0, le + 1), y: inv.cp.slice(0, le + 1), label: t.upper });
+    cpSeries.push({ x: foil.x.slice(le), y: inv.cp.slice(le), dash: "5 3", label: t.lower });
+  }
+  if (foil && mode === "viscous" && visc) {
+    cpSeries.push({ x: foil.x, y: visc.cpInviscid, color: "var(--ink-2)", width: 1, dash: "2 3", label: t.inviscidShort });
+    cpSeries.push({ x: foil.x.slice(0, le + 1), y: visc.cp.slice(0, le + 1), label: t.upper });
+    cpSeries.push({ x: foil.x.slice(le), y: visc.cp.slice(le), dash: "5 3", label: t.lower });
+  }
+  const blSeries: Series[] = [];
+  if (visc) {
+    const pick = (s: ViscousResult["upper"]) => s[blQty];
+    blSeries.push({ x: visc.upper.x, y: pick(visc.upper), label: t.upper });
+    blSeries.push({ x: visc.lower.x, y: pick(visc.lower), dash: "5 3", label: t.lower });
+    if (blQty !== "cf") blSeries.push({ x: visc.wake.x, y: pick(visc.wake), dash: "1 3", label: t.wake });
+  }
+  const geomSeries: Series[] = foil ? [{ x: foil.x, y: foil.y, color: "var(--ink)", width: 1.4 }] : [];
+  if (foil && visc) {
+    // geçiş noktaları: profilin üstünde/altında kısa dikey işaret
+    for (const [xt, sgn] of [
+      [visc.xtrUpper, 1],
+      [visc.xtrLower, -1],
+    ] as const) {
+      if (xt >= 0.999) continue;
+      // yüzeyin y'si: üst = düğüm 0..le, alt = le..son
+      const xs = sgn > 0 ? foil.x.slice(0, le + 1) : foil.x.slice(le);
+      const ys = sgn > 0 ? foil.y.slice(0, le + 1) : foil.y.slice(le);
+      let ysurf = 0;
+      for (let i = 0; i + 1 < xs.length; i++) {
+        const [a, b] = xs[i] <= xs[i + 1] ? [i, i + 1] : [i + 1, i];
+        if (xt >= xs[a] && xt <= xs[b]) {
+          ysurf = ys[a] + ((xt - xs[a]) / (xs[b] - xs[a] || 1)) * (ys[b] - ys[a]);
+          break;
+        }
+      }
+      geomSeries.push({ x: [xt, xt], y: [ysurf + sgn * 0.008, ysurf + sgn * 0.04], color: "var(--test)", width: 2 });
+    }
+  }
+  const polarPlot = (key: "alphaCl" | "cdCl" | "alphaCm" | "alphaLd") =>
+    polars.map((p) => {
+      const ok = p.pts.filter((q) => q.converged);
+      const xs = ok.map((q) => (key === "cdCl" ? q.cd : q.alpha));
+      const ys = ok.map((q) => (key === "alphaCl" || key === "cdCl" ? q.cl : key === "alphaCm" ? q.cm : q.cl / q.cd));
+      return { x: xs, y: ys, color: p.color, markers: true, width: 1.3 } as Series;
+    });
+
+  // Sınır tabakası grafiği için ölçek: durma noktası civarındaki tekil
+  // değerleri (ilk %1 kiriş) dışarıda bırakarak
+  const blDomain = (): [number, number] | undefined => {
+    if (!visc) return undefined;
+    const vals: number[] = [];
+    for (const s of [visc.upper, visc.lower, ...(blQty !== "cf" ? [visc.wake] : [])])
+      s.x.forEach((x, i) => {
+        const v = s[blQty][i];
+        if (Number.isFinite(v) && Math.abs(x - Math.min(...s.x)) > 0.01) vals.push(v);
+      });
+    if (!vals.length) return undefined;
+    let lo = Math.min(...vals);
+    let hi = Math.max(...vals);
+    const pad = (hi - lo) * 0.06 || 1e-6;
+    return [lo - pad, hi + pad];
+  };
+  const unconverged = visc && !visc.converged;
+  const blLabel: Record<BlQty, string> = { cf: "Cf", hk: "H", theta: "θ/c", dstar: "δ*/c", ue: "ue/V∞" };
 
   return (
     <div class="workspace">
@@ -87,82 +260,246 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
           )}
           <label class="field">
             <span>{t.panels}</span>
-            <input type="number" min={20} max={1000} step={10} value={panels} onChange={(e) => setPanels(Number(e.currentTarget.value) || 160)} />
+            <input type="number" min={40} max={400} step={10} value={panels} onChange={(e) => setPanels(Number(e.currentTarget.value) || 160)} />
           </label>
+          {foil && (
+            <>
+              <dl class="readout three">
+                <dt>{t.thickness}</dt>
+                <dd>{pct(foil.maxThickness)}</dd>
+                <dd class="at">x {num(foil.maxThicknessX * 100, 1)} %</dd>
+                <dt>{t.camber}</dt>
+                <dd>{pct(foil.maxCamber)}</dd>
+                <dd class="at">{Math.abs(foil.maxCamber) < 1e-5 ? "—" : `x ${num(foil.maxCamberX * 100, 1)} %`}</dd>
+                <dt>{t.teGap}</dt>
+                <dd>{pct(foil.teGap)}</dd>
+                <dd class="at" />
+              </dl>
+              <button class="plain" onClick={exportDat}>
+                {t.exportDat}
+              </button>
+            </>
+          )}
         </section>
 
-        {foil && (
-          <section>
-            <h3>{t.geometry}</h3>
-            <dl class="readout">
-              <dt>{t.thickness}</dt>
-              <dd>
-                {pct(foil.maxThickness)} <small>@ {pct(foil.maxThicknessX)}</small>
-              </dd>
-              <dt>{t.camber}</dt>
-              <dd>
-                {pct(foil.maxCamber)} <small>@ {pct(foil.maxCamberX)}</small>
-              </dd>
-              <dt>{t.teGap}</dt>
-              <dd>{pct(foil.teGap)}</dd>
-            </dl>
-            <button class="plain" onClick={exportDat}>
-              {t.exportDat}
-            </button>
-          </section>
-        )}
-
         <section>
-          <h3>{t.analysisInviscid}</h3>
+          <h3>{t.analysis}</h3>
+          <div class="seg" role="radiogroup" aria-label={t.analysis}>
+            <button role="radio" aria-checked={mode === "inviscid"} onClick={() => setMode("inviscid")}>
+              {t.inviscidShortCap}
+            </button>
+            <button role="radio" aria-checked={mode === "viscous"} onClick={() => setMode("viscous")}>
+              {t.viscous}
+            </button>
+          </div>
           <label class="field">
             <span>{t.alpha}</span>
             <input type="number" step={0.5} value={alpha} onInput={(e) => setAlpha(Number(e.currentTarget.value))} />
           </label>
-          {result && foil && (
-            <p class="result-head">
-              {foil.name}, α = {num(result.alpha, 2)}°
-            </p>
+          {mode === "viscous" && (
+            <>
+              <label class="field">
+                <span>{t.reynolds}</span>
+                <input value={reText} class={reValid ? "" : "invalid"} onInput={(e) => setReText(e.currentTarget.value)} />
+                <small class="hint">{reValid ? fmtRe(re) : t.reRange}</small>
+              </label>
+              <button class="link" onClick={() => setShowReCalc((v) => !v)}>
+                {t.reFromFlight}
+              </button>
+              {showReCalc && (
+                <div class="subpanel">
+                  <label class="field">
+                    <span>{t.chord} [m]</span>
+                    <input type="number" step={0.01} value={chord} onInput={(e) => setChord(Number(e.currentTarget.value))} />
+                  </label>
+                  <label class="field">
+                    <span>{t.speed} [m/s]</span>
+                    <input type="number" step={0.5} value={speed} onInput={(e) => setSpeed(Number(e.currentTarget.value))} />
+                  </label>
+                  <label class="field">
+                    <span>{t.altitude} [m]</span>
+                    <input type="number" step={100} value={altitude} onInput={(e) => setAltitude(Number(e.currentTarget.value))} />
+                  </label>
+                  <p class="note">
+                    Re = {reCalc ? fmtRe(reCalc) : "—"} ({t.isaNote})
+                  </p>
+                  <button class="plain" disabled={!reCalc} onClick={() => reCalc && setReText(String(Math.round(reCalc)))}>
+                    {t.useThisRe}
+                  </button>
+                </div>
+              )}
+              <label class="field">
+                <span>Ncrit</span>
+                <input type="number" step={0.5} min={0.5} max={20} value={ncrit} onInput={(e) => setNcrit(Number(e.currentTarget.value) || 9)} />
+              </label>
+              <p class="group-label">{t.forcedTransition}</p>
+              <div class="row2">
+                <label class="field">
+                  <span>{t.xtrUpper}</span>
+                  <input type="number" step={0.05} min={0} max={1} value={xtrU} onInput={(e) => setXtrU(Number(e.currentTarget.value))} />
+                </label>
+                <label class="field">
+                  <span>{t.xtrLower}</span>
+                  <input type="number" step={0.05} min={0} max={1} value={xtrL} onInput={(e) => setXtrL(Number(e.currentTarget.value))} />
+                </label>
+              </div>
+              <label class="field">
+                <span>{t.frictionModel}</span>
+                <select value={xfoilMode ? "x" : "c"} onChange={(e) => setXfoilMode(e.currentTarget.value === "x")}>
+                  <option value="c">{t.modelCalibrated}</option>
+                  <option value="x">{t.modelXfoil}</option>
+                </select>
+              </label>
+            </>
           )}
-          {result && (
-            <dl class="readout big">
-              <dt>
-                C<sub>l</sub>
-              </dt>
-              <dd>{num(result.cl, 4)}</dd>
-              <dt>
-                C<sub>m</sub> <small>c/4</small>
-              </dt>
-              <dd>{num(result.cm, 4)}</dd>
-            </dl>
-          )}
-          <p class="note">{t.inviscidNote}</p>
         </section>
+
+        {foil && (inv || visc) && (
+          <section aria-live="polite">
+            <p class="result-head">
+              {foil.name}, α = {num(alpha, 2)}°{mode === "viscous" ? `, ${conditions()}` : `, ${t.inviscidShort}`}
+              {busy && `. ${t.computing}`}
+            </p>
+            {mode === "inviscid" && inv && (
+              <dl class="readout big">
+                <dt>Cl</dt>
+                <dd>{num(inv.cl, 4)}</dd>
+                <dt>
+                  Cm <small>c/4</small>
+                </dt>
+                <dd>{num(inv.cm, 4)}</dd>
+              </dl>
+            )}
+            {mode === "viscous" && visc && (
+              <>
+                {unconverged && <p class="error">{t.notConverged}</p>}
+                <dl class={`readout big${unconverged ? " stale" : ""}`}>
+                  <dt>Cl</dt>
+                  <dd>{num(visc.cl, 4)}</dd>
+                  <dt>Cd</dt>
+                  <dd>{num(visc.cd, 5)}</dd>
+                  <dt>
+                    Cm <small>c/4</small>
+                  </dt>
+                  <dd>{num(visc.cm, 4)}</dd>
+                  <dt>Cl/Cd</dt>
+                  <dd>{num(visc.cl / visc.cd, 1)}</dd>
+                </dl>
+                <dl class="readout">
+                  <dt>{t.cdFriction}</dt>
+                  <dd>{num(visc.cdf, 5)}</dd>
+                  <dt>{t.cdPressure}</dt>
+                  <dd>{num(visc.cdp, 5)}</dd>
+                  <dt>{t.xtrUpperRes}</dt>
+                  <dd>{num(visc.xtrUpper, 3)}</dd>
+                  <dt>{t.xtrLowerRes}</dt>
+                  <dd>{num(visc.xtrLower, 3)}</dd>
+                </dl>
+              </>
+            )}
+          </section>
+        )}
+
+        {mode === "viscous" && (
+          <section>
+            <h3>{t.polar}</h3>
+            <div class="row3">
+              <label class="field">
+                <span>α {t.from}</span>
+                <input type="number" step={1} value={aFrom} onInput={(e) => setAFrom(Number(e.currentTarget.value))} />
+              </label>
+              <label class="field">
+                <span>α {t.to}</span>
+                <input type="number" step={1} value={aTo} onInput={(e) => setATo(Number(e.currentTarget.value))} />
+              </label>
+              <label class="field">
+                <span>{t.step}</span>
+                <input type="number" step={0.25} min={0.1} value={aStep} onInput={(e) => setAStep(Number(e.currentTarget.value))} />
+              </label>
+            </div>
+            <button class="primary" disabled={polarBusy || !reValid || !foil} onClick={runPolar}>
+              {polarBusy ? t.computing : t.computePolar}
+            </button>
+          </section>
+        )}
         {error && <p class="error">{error}</p>}
       </aside>
 
       <div class="plots">
-        {foil && (
-          <Plot
-            title={`${foil.name}: ${t.geometry.toLowerCase()}`}
-            height={220}
-            equalAspect
-            xLabel="x/c"
-            yLabel="y/c"
-            series={[{ x: foil.x, y: foil.y, color: "var(--ink)", width: 1.4 }]}
-          />
+        <div class="seg view-tabs" role="tablist">
+          <button role="tab" aria-selected={view === "point"} aria-checked={view === "point"} onClick={() => setView("point")}>
+            {t.operatingPoint}
+          </button>
+          <button role="tab" aria-selected={view === "polar"} aria-checked={view === "polar"} onClick={() => setView("polar")}>
+            {t.polar} {polars.length > 0 && `(${polars.length})`}
+          </button>
+        </div>
+
+        {view === "point" && foil && (
+          <>
+            <Plot title={`${foil.name}: ${t.geometry.toLowerCase()}`} height={200} equalAspect xLabel="x/c" yLabel="y/c" series={geomSeries} />
+            {cpSeries.length > 0 && (
+              <Plot
+                title={`${foil.name}: Cp, α = ${num(alpha, 2)}°, ${mode === "viscous" ? conditions() : t.inviscidShort}`}
+                height={320}
+                invertY
+                xLabel="x/c"
+                yLabel="Cp"
+                series={cpSeries}
+              />
+            )}
+            {mode === "viscous" && visc && (
+              <>
+                <div class="seg bl-tabs" role="radiogroup" aria-label={t.boundaryLayer}>
+                  {(Object.keys(blLabel) as BlQty[]).map((q) => (
+                    <button key={q} role="radio" aria-checked={blQty === q} onClick={() => setBlQty(q)}>
+                      {blLabel[q]}
+                    </button>
+                  ))}
+                </div>
+                <Plot
+                  title={`${foil.name}: ${t.boundaryLayer} ${blLabel[blQty]}, α = ${num(alpha, 2)}°, ${conditions()}`}
+                  height={260}
+                  xLabel="x/c"
+                  yLabel={blLabel[blQty]}
+                  yDomain={blDomain()}
+                  series={blSeries}
+                />
+              </>
+            )}
+          </>
         )}
-        {foil && result && (
-          <Plot
-            title={`${foil.name}: Cp, α = ${num(result.alpha, 2)}°, ${t.inviscidShort}`}
-            height={360}
-            invertY
-            xLabel="x/c"
-            yLabel="Cp"
-            series={[
-              { x: foil.x.slice(0, le + 1), y: result.cp.slice(0, le + 1), label: t.upper },
-              { x: foil.x.slice(le), y: result.cp.slice(le), dash: "5 3", label: t.lower },
-            ]}
-          />
+
+        {view === "polar" && (
+          <>
+            {polars.length === 0 ? (
+              <p class="note">{t.polarEmpty}</p>
+            ) : (
+              <>
+                <ul class="polar-list">
+                  {polars.map((p) => (
+                    <li key={p.label}>
+                      <span class="swatch" style={{ background: p.color }} />
+                      {p.label}
+                      {p.pts.some((q) => !q.converged) && <small> ({p.pts.filter((q) => !q.converged).length} {t.unconvergedPts})</small>}
+                      <button class="link" onClick={() => setPolars((ps) => ps.filter((q) => q.label !== p.label))}>
+                        {t.remove}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <button class="plain" onClick={exportPolarCsv}>
+                  {t.exportCsv}
+                </button>
+                <div class="grid2">
+                  <Plot title="Cl – α" height={260} xLabel="α [°]" yLabel="Cl" series={polarPlot("alphaCl")} />
+                  <Plot title="Cl – Cd" height={260} xLabel="Cd" yLabel="Cl" series={polarPlot("cdCl")} />
+                  <Plot title="Cm – α" height={260} xLabel="α [°]" yLabel="Cm" series={polarPlot("alphaCm")} />
+                  <Plot title="Cl/Cd – α" height={260} xLabel="α [°]" yLabel="Cl/Cd" series={polarPlot("alphaLd")} />
+                </div>
+              </>
+            )}
+          </>
         )}
       </div>
     </div>

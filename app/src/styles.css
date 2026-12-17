@@ -199,3 +199,33 @@ button { font: inherit; color: inherit; }
 
 .plot-title { margin: 0 0 4px; font-weight: 600; }
 .result-head { margin: 0 0 6px; color: var(--ink-2); }
+
+/* ---- Viskoz analiz ve polar ---- */
+.readout.three { grid-template-columns: auto auto 1fr; }
+.readout .at { color: var(--ink-2); font-size: var(--t-1); align-self: center; }
+.readout.stale dd { color: var(--ink-2); }
+.field input.invalid { border-color: var(--test); }
+.hint { color: var(--ink-2); font-size: var(--t-1); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 8px; }
+.link { background: none; border: 0; padding: 0; color: var(--data); text-decoration: underline; cursor: pointer; font-size: var(--t-1); margin: 0 0 10px; }
+.subpanel { border-left: 2px solid var(--rule); padding: 4px 0 6px 10px; margin-bottom: 12px; }
+.primary { font: inherit; width: 100%; background: var(--ink); color: var(--sheet); border: 1px solid var(--ink); border-radius: 2px; padding: 6px 10px; cursor: pointer; }
+.primary:hover:not(:disabled) { background: #2c3a48; }
+.primary:disabled, .plain:disabled { opacity: 0.5; cursor: default; }
+.view-tabs { width: max-content; grid-template-columns: auto auto; margin: 0 0 4px; }
+.view-tabs > * { padding: 5px 14px; }
+.bl-tabs { width: max-content; grid-template-columns: repeat(5, auto); margin: 8px 0 0; }
+.bl-tabs > * { padding: 4px 12px; border-right: 1px solid var(--rule); }
+.bl-tabs > :last-child { border-right: 0; }
+.polar-list { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; }
+.polar-list li { display: flex; align-items: center; gap: 8px; }
+.polar-list .link { margin: 0 0 0 auto; }
+.swatch { width: 14px; height: 3px; display: inline-block; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin-top: 8px; }
+@media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } }
+.readout .at { white-space: nowrap; }
+.group-label { margin: 0 0 4px; color: var(--ink-2); font-size: var(--t-1); }
+.grid2 > *, .plot { min-width: 0; }
+
+.plots > .plain, .plots > .seg { justify-self: start; }
