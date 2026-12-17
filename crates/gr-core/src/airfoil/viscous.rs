@@ -1,0 +1,1075 @@
+//! Viskoz–viskoz olmayan bağlaşımlı profil çözücüsü.
+//!
+//! Formülasyon: Drela, "XFOIL: An Analysis and Design System for Low
+//! Reynolds Number Airfoils" (1989) ve Drela & Giles (1987).
+//! - Sınır tabakasının yer değiştirme etkisi yüzey ve iz boyunca kaynak
+//!   panelleriyle (σ = dm/dξ, m = ue·δ*) temsil edilir.
+//! - Kenar hızları kütle açığına doğrusal bağlıdır: ue = ue_inv + D·m.
+//! - Tüm istasyonlarda (θ, m, N veya √Cτ) bilinmeyenleri, iki yüzey ve iz
+//!   için integral denklemlerle birlikte tek bir Newton sisteminde çözülür.
+//! Ayrıklaştırma bu projeye özgüdür (yamuk kuralı, logaritmik biçim);
+//! XFOIL kodu kullanılmamıştır.
+
+use super::panel::{source_velocity, Assembly, Lu, SolveError};
+use super::Airfoil;
+use crate::bl::closure::*;
+
+#[derive(Debug, Clone, Copy)]
+pub struct ViscousOptions {
+    /// Kirişe göre Reynolds sayısı
+    pub re: f64,
+    pub ncrit: f64,
+    /// Zorlanmış geçiş konumu x/c (1.0 = serbest)
+    pub xtr_upper: f64,
+    pub xtr_lower: f64,
+    /// Türbülanslı Cf çarpanı (1.0 = XFOIL uyumlu)
+    pub cffac: f64,
+    pub max_iter: usize,
+}
+
+impl ViscousOptions {
+    pub fn new(re: f64) -> Self {
+        ViscousOptions { re, ncrit: 9.0, xtr_upper: 1.0, xtr_lower: 1.0, cffac: CFFAC_CALIBRATED, max_iter: 80 }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SurfaceData {
+    pub x: Vec<f64>,
+    pub ue: Vec<f64>,
+    pub theta: Vec<f64>,
+    pub dstar: Vec<f64>,
+    pub cf: Vec<f64>,
+    pub hk: Vec<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ViscousResult {
+    pub alpha_deg: f64,
+    pub cl: f64,
+    pub cd: f64,
+    pub cdf: f64,
+    pub cdp: f64,
+    pub cm: f64,
+    pub xtr_upper: f64,
+    pub xtr_lower: f64,
+    pub converged: bool,
+    pub iterations: usize,
+    /// Düğümlerde viskoz Cp
+    pub cp: Vec<f64>,
+    pub upper: SurfaceData,
+    pub lower: SurfaceData,
+    pub wake: SurfaceData,
+    pub state: ViscousState,
+}
+
+/// Sınır tabakası durumu: bir sonraki hücum açısında başlangıç olarak kullanılır
+#[derive(Debug, Clone)]
+pub struct ViscousState {
+    k: usize,
+    th: Vec<f64>,
+    mm: Vec<f64>,
+    zz: Vec<f64>,
+    regime: Vec<Regime>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ViscousError {
+    Singular,
+    Geometry,
+}
+
+impl From<SolveError> for ViscousError {
+    fn from(_: SolveError) -> Self {
+        ViscousError::Singular
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Regime {
+    Laminar,
+    Turbulent,
+    Wake,
+}
+
+/// Bir istasyonun yerel değişkenleri
+#[derive(Clone, Copy)]
+struct St {
+    th: f64,
+    m: f64,
+    z: f64,
+    ue: f64,
+    xi: f64,
+    x: f64,
+}
+
+struct Closure {
+    h: f64,
+    hk: f64,
+    rt: f64,
+    cf: f64,
+    hs: f64,
+    di: f64,
+    cq: f64,
+    de: f64,
+    us: f64,
+    uq: f64,
+    ax: f64,
+}
+
+fn closure(s: &St, reg: Regime, nu: f64, cffac: f64) -> Closure {
+    let ue = s.ue.abs().max(1e-6);
+    let th = s.th.max(1e-12);
+    let dstar = s.m / ue;
+    let h = dstar / th;
+    let hk = if reg == Regime::Wake { h.max(1.00005) } else { h.max(1.05) };
+    let rt = (ue * th / nu).max(1.0);
+    match reg {
+        Regime::Laminar => {
+            let hs = hs_lam(hk);
+            Closure {
+                h,
+                hk,
+                rt,
+                cf: cf_lam(hk, rt),
+                hs,
+                di: di_lam(hk, rt),
+                cq: 0.0,
+                de: delta(th, hk, dstar),
+                us: 0.0,
+                uq: 0.0,
+                ax: dn_dx(hk, th, rt),
+            }
+        }
+        Regime::Turbulent | Regime::Wake => {
+            let wake = reg == Regime::Wake;
+            let hs = hs_turb(hk, rt);
+            let us = us(hs, hk, h).min(if wake { 0.99995 } else { 0.98 });
+            let sq = s.z.max(1e-7);
+            let (cf, di) = if wake {
+                let d = sq * sq * (0.995 - us) * 2.0 / hs + 0.15 * (0.995 - us).powi(2) / rt * 2.0 / hs;
+                (0.0, 2.0 * d)
+            } else {
+                (cf_turb_f(hk, rt, cffac), di_turb(hk, rt, hs, h, sq, cffac))
+            };
+            let ald = if wake { DLCON } else { 1.0 };
+            let hkc = if wake { hk - 1.0 } else { (hk - 1.0 - 18.0 / rt).max(0.01) };
+            let hr = hkc / (GACON * ald * hk);
+            let uq = (0.5 * cf - hr * hr) / (GBCON * dstar.max(1e-12));
+            Closure { h, hk, rt, cf, hs, di, cq: cq(hs, hk, h, rt, wake), de: delta(th, hk, dstar), us, uq, ax: 0.0 }
+        }
+    }
+}
+
+/// İki istasyon arası momentum + şekil denklemleri (log biçimi, yamuk)
+fn mom_shape(a: &St, b: &St, ca: &Closure, cb: &Closure) -> (f64, f64) {
+    let dx = b.xi - a.xi;
+    let ul = (b.ue.abs().max(1e-6) / a.ue.abs().max(1e-6)).ln();
+    let ha = 0.5 * (ca.h + cb.h);
+    let r1 = (b.th / a.th).ln() + (ha + 2.0) * ul - dx * 0.25 * (ca.cf / a.th + cb.cf / b.th);
+    let r2 = (cb.hs / ca.hs).ln() + (1.0 - ha) * ul - dx * 0.5 * ((ca.di - 0.5 * ca.cf) / a.th + (cb.di - 0.5 * cb.cf) / b.th);
+    (r1, r2)
+}
+
+/// Gecikme denklemi (türbülanslı/iz), √Cτ için
+fn lag(a: &St, b: &St, ca: &Closure, cb: &Closure, sa: f64, sb: f64, wake: bool) -> f64 {
+    let dx = b.xi - a.xi;
+    let ul = (b.ue.abs().max(1e-6) / a.ue.abs().max(1e-6)).ln();
+    let ald = if wake { DLCON } else { 1.0 };
+    let de = 0.5 * (ca.de + cb.de);
+    let usa = 0.5 * (ca.us + cb.us);
+    let scc = SCCON * 1.333 / (1.0 + usa);
+    let cqa = 0.5 * (ca.cq + cb.cq);
+    let s = 0.5 * (sa + sb);
+    let uqa = 0.5 * (ca.uq + cb.uq);
+    scc * (cqa - s * ald) * dx - 2.0 * de * (sb.max(1e-7) / sa.max(1e-7)).ln() + 2.0 * de * (uqa * dx - ul)
+}
+
+/// Geçiş aralığındaki ara durum: θ, δ*, ue, ξ, x doğrusal ara değer
+fn interp_st(a: &St, b: &St, f: f64) -> St {
+    let da = a.m / a.ue.abs().max(1e-6);
+    let db = b.m / b.ue.abs().max(1e-6);
+    let ue = a.ue + f * (b.ue - a.ue);
+    let dstar = da + f * (db - da);
+    St { th: a.th + f * (b.th - a.th), m: dstar * ue, z: 0.0, ue, xi: a.xi + f * (b.xi - a.xi), x: a.x + f * (b.x - a.x) }
+}
+
+#[derive(Clone, Copy)]
+enum Block {
+    /// Durma noktasından sonraki ilk istasyon
+    Stag(usize),
+    /// Aralık (önceki, bu), bölge bilgisiyle
+    Interval(usize, usize),
+    /// İzin ilk istasyonu: üst firar kenarı, alt firar kenarı, iz
+    WakeStart(usize, usize, usize),
+}
+
+struct Problem {
+    nu: f64,
+    opts: ViscousOptions,
+    /// düğüm sayısı (profil n+1 + iz nw)
+    nn: usize,
+    regime: Vec<Regime>,
+    xi: Vec<f64>,
+    xc: Vec<f64>,
+    blocks: Vec<Block>,
+    /// zorlanmış geçiş x/c, düğüm bazında (üst/alt)
+    xforce: Vec<f64>,
+    gap: f64,
+}
+
+impl Problem {
+    /// Geçiş oranı f ∈ [0,1]: aralık (a laminer, b türbülanslı) içinde
+    fn transition_fraction(&self, a: &St, b: &St, ia: usize) -> f64 {
+        let ca = closure(a, Regime::Laminar, self.nu, 1.0);
+        let cbl = closure(&St { z: 0.0, ..*b }, Regime::Laminar, self.nu, 1.0);
+        let n2 = a.z + (b.xi - a.xi) * 0.5 * (ca.ax + cbl.ax);
+        let mut f: f64 = if n2 > a.z + 1e-12 { ((self.opts.ncrit - a.z) / (n2 - a.z)).clamp(0.0, 1.0) } else { 1.0 };
+        let xf = self.xforce[ia];
+        if xf < 1.0 && b.x > a.x {
+            let ff = ((xf - a.x) / (b.x - a.x)).clamp(0.0, 1.0);
+            if xf <= b.x {
+                f = f.min(ff);
+            }
+        }
+        f
+    }
+
+    fn residual(&self, blk: Block, s: &[St]) -> [f64; 3] {
+        let nu = self.nu;
+        let cf = self.opts.cffac;
+        match blk {
+            Block::Stag(i) => {
+                let a = &s[i];
+                let c = closure(a, Regime::Laminar, nu, cf);
+                let t0 = (0.075 * nu * a.xi.max(1e-12) / a.ue.abs().max(1e-9)).sqrt();
+                [(a.th / t0).ln(), c.hk - 2.216, a.z]
+            }
+            Block::WakeStart(u, l, w) => {
+                let (su, sl, sw) = (&s[u], &s[l], &s[w]);
+                let du = su.m / su.ue.abs().max(1e-6);
+                let dl = sl.m / sl.ue.abs().max(1e-6);
+                let dw = sw.m / sw.ue.abs().max(1e-6);
+                let tt = su.th + sl.th;
+                let ct = (su.z * su.z * su.th + sl.z * sl.z * sl.th) / tt;
+                [sw.th / tt - 1.0, (dw - (du + dl)) / tt, sw.z * sw.z - ct]
+            }
+            Block::Interval(ia, ib) => {
+                let (a, b) = (&s[ia], &s[ib]);
+                let (ra, rb) = (self.regime[ia], self.regime[ib]);
+                if ra == Regime::Laminar && rb == Regime::Turbulent {
+                    // Geçiş aralığı: laminer 1→t, türbülanslı t→2
+                    let f = self.transition_fraction(a, b, ia);
+                    let t = interp_st(a, b, f);
+                    let cal = closure(a, Regime::Laminar, nu, cf);
+                    let ctl = closure(&t, Regime::Laminar, nu, cf);
+                    let (r1a, r2a) = mom_shape(a, &t, &cal, &ctl);
+                    // türbülanslı başlangıç √Cτ: Drela, CTR·Cτ_EQ½
+                    let mut tt = t;
+                    let ct0 = closure(&St { z: 0.01, ..t }, Regime::Turbulent, nu, cf);
+                    let hk_t = ct0.hk;
+                    tt.z = CTRCON * (-CTRCEX / (hk_t - 1.0)).exp() * ct0.cq;
+                    let ctt = closure(&tt, Regime::Turbulent, nu, cf);
+                    let cb = closure(b, Regime::Turbulent, nu, cf);
+                    let (r1b, r2b) = mom_shape(&tt, b, &ctt, &cb);
+                    let r3 = lag(&tt, b, &ctt, &cb, tt.z, b.z, false);
+                    [r1a + r1b, r2a + r2b, r3]
+                } else {
+                    let ca = closure(a, ra, nu, cf);
+                    let cb = closure(b, rb, nu, cf);
+                    let (r1, r2) = mom_shape(a, b, &ca, &cb);
+                    let r3 = match rb {
+                        Regime::Laminar => b.z - a.z - (b.xi - a.xi) * 0.5 * (ca.ax + cb.ax),
+                        Regime::Turbulent => lag(a, b, &ca, &cb, a.z, b.z, false),
+                        Regime::Wake => lag(a, b, &ca, &cb, a.z, b.z, true),
+                    };
+                    [r1, r2, r3]
+                }
+            }
+        }
+    }
+
+    /// Bloğun bağlı olduğu düğümler
+    fn deps(blk: Block) -> Vec<usize> {
+        match blk {
+            Block::Stag(i) => vec![i],
+            Block::Interval(a, b) => vec![a, b],
+            Block::WakeStart(u, l, w) => vec![u, l, w],
+        }
+    }
+
+    fn owner(blk: Block) -> usize {
+        match blk {
+            Block::Stag(i) => i,
+            Block::Interval(_, b) => b,
+            Block::WakeStart(_, _, w) => w,
+        }
+    }
+}
+
+/// Viskoz analiz. Profil normalize olmalı (kiriş 1).
+pub fn solve_viscous(airfoil: &Airfoil, alpha_deg: f64, opts: &ViscousOptions) -> Result<ViscousResult, ViscousError> {
+    solve_viscous_from(airfoil, alpha_deg, opts, None)
+}
+
+/// Polar taraması: α = 0'a en yakın açıdan başlayıp iki yöne ilerler; her
+/// açı bir öncekinin yakınsamış çözümünden başlar (XFOIL ASEQ gibi).
+/// Yakınsamayan noktalar da döner (`converged = false`).
+pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> Vec<Result<ViscousResult, ViscousError>> {
+    let mut idx: Vec<usize> = (0..alphas.len()).collect();
+    idx.sort_by(|&a, &b| alphas[a].partial_cmp(&alphas[b]).unwrap());
+    let start = (0..idx.len()).min_by(|&a, &b| alphas[idx[a]].abs().partial_cmp(&alphas[idx[b]].abs()).unwrap()).unwrap_or(0);
+    let mut out: Vec<Option<Result<ViscousResult, ViscousError>>> = (0..alphas.len()).map(|_| None).collect();
+    // Bir açıyı çöz; yakınsamazsa: (1) soğuk başlangıç, (2) son yakınsamış
+    // açıdan ara adımlarla (yarıya bölerek) ilerle.
+    let solve_robust = |alpha: f64, warm: Option<&(f64, ViscousState)>| -> Result<ViscousResult, ViscousError> {
+        let first = solve_viscous_from(airfoil, alpha, opts, warm.map(|w| &w.1));
+        if matches!(&first, Ok(r) if r.converged) {
+            return first;
+        }
+        let cold = solve_viscous_from(airfoil, alpha, opts, None);
+        if matches!(&cold, Ok(r) if r.converged) {
+            return cold;
+        }
+        if let Some((a0, st0)) = warm {
+            let mut a_ok = *a0;
+            let mut st = st0.clone();
+            let mut step = (alpha - a_ok) / 2.0;
+            for _ in 0..8 {
+                let a_try = if (alpha - a_ok).abs() <= step.abs() { alpha } else { a_ok + step };
+                match solve_viscous_from(airfoil, a_try, opts, Some(&st)) {
+                    Ok(r) if r.converged => {
+                        if a_try == alpha {
+                            return Ok(r);
+                        }
+                        a_ok = a_try;
+                        st = r.state;
+                    }
+                    _ => step /= 2.0,
+                }
+            }
+        }
+        first
+    };
+    let run = |order: Vec<usize>, seed: Option<(f64, ViscousState)>, out: &mut Vec<Option<Result<ViscousResult, ViscousError>>>| {
+        let mut warm = seed;
+        for q in order {
+            let i = idx[q];
+            let r = solve_robust(alphas[i], warm.as_ref());
+            if let Ok(v) = &r {
+                if v.converged {
+                    warm = Some((alphas[i], v.state.clone()));
+                }
+            }
+            out[i] = Some(r);
+        }
+        warm
+    };
+    let first = run(vec![start], None, &mut out);
+    run((start + 1..idx.len()).collect(), first.clone(), &mut out);
+    run((0..start).rev().collect(), first, &mut out);
+    out.into_iter().map(|r| r.unwrap()).collect()
+}
+
+pub fn solve_viscous_from(
+    airfoil: &Airfoil,
+    alpha_deg: f64,
+    opts: &ViscousOptions,
+    warm: Option<&ViscousState>,
+) -> Result<ViscousResult, ViscousError> {
+    let asm = Assembly::new(airfoil)?;
+    let n = asm.n; // panel
+    let np = n + 1; // profil düğümü
+    let a = alpha_deg.to_radians();
+    let (ca, sa) = (a.cos(), a.sin());
+    let nu = 1.0 / opts.re;
+
+    // Viskoz olmayan γ
+    let mut b: Vec<f64> = (0..n).map(|i| -(ca * asm.nx[i] + sa * asm.ny[i])).collect();
+    b.push(0.0);
+    let g_inv = asm.lu.solve(b);
+
+    // ---- İz geometrisi: firar kenarından akım çizgisi takibi ----
+    let nw = (n / 8 + 2).max(10);
+    let chord = 1.0;
+    let ds0 = 0.5 * (asm.len[0] + asm.len[n - 1]);
+    let mut r: f64 = 1.1;
+    for _ in 0..100 {
+        // ds0·(rᴺ⁻¹ − 1)/(r − 1) = chord
+        let f = |r: f64| ds0 * (r.powi(nw as i32 - 1) - 1.0) / (r - 1.0) - chord;
+        let d = (f(r + 1e-7) - f(r)) / 1e-7;
+        r -= f(r) / d;
+    }
+    let vel_inv = |px: f64, py: f64| {
+        let v = asm.vortex_unit_velocity(px, py, None);
+        let mut vx = ca;
+        let mut vy = sa;
+        for k in 0..np {
+            vx += g_inv[k] * v[k].0;
+            vy += g_inv[k] * v[k].1;
+        }
+        (vx, vy)
+    };
+    let mut wx = vec![0.5 * (asm.x[0] + asm.x[n])];
+    let mut wy = vec![0.5 * (asm.y[0] + asm.y[n])];
+    let (mut dirx, mut diry) = {
+        let bx = -asm.tx[0] + asm.tx[n - 1];
+        let by = -asm.ty[0] + asm.ty[n - 1];
+        let l = bx.hypot(by);
+        (bx / l, by / l)
+    };
+    let mut ds = ds0;
+    for k in 1..nw {
+        let (px, py) = (wx[k - 1], wy[k - 1]);
+        if k > 1 {
+            let (vx, vy) = vel_inv(px + 0.5 * ds * dirx, py + 0.5 * ds * diry);
+            let l = vx.hypot(vy);
+            dirx = vx / l;
+            diry = vy / l;
+        }
+        wx.push(px + ds * dirx);
+        wy.push(py + ds * diry);
+        ds *= r;
+    }
+    let nwp = nw - 1; // iz paneli
+    let ns = n + nwp; // toplam kaynak paneli
+    let nn = np + nw; // toplam düğüm (bilinmeyen grubu)
+
+    // Kaynak paneli uç noktaları
+    let panel_ends = |j: usize| -> (f64, f64, f64, f64) {
+        if j < n {
+            (asm.x[j], asm.y[j], asm.x[j + 1], asm.y[j + 1])
+        } else {
+            let w = j - n;
+            (wx[w], wy[w], wx[w + 1], wy[w + 1])
+        }
+    };
+
+    // ---- G: dγ/dσ = −A⁻¹ (Bs − ½I) ----
+    let mut gmat = vec![0.0; np * ns]; // satır: düğüm, sütun: panel
+    for j in 0..ns {
+        let (x1, y1, x2, y2) = panel_ends(j);
+        let mut col: Vec<f64> = (0..n)
+            .map(|i| {
+                let (vx, vy) = source_velocity(x1, y1, x2, y2, asm.xm[i], asm.ym[i], i == j);
+                let mut c = vx * asm.nx[i] + vy * asm.ny[i];
+                if i == j {
+                    c -= 0.5;
+                }
+                -c
+            })
+            .collect();
+        col.push(0.0);
+        let g = asm.lu.solve(col);
+        for k in 0..np {
+            gmat[k * ns + j] = g[k];
+        }
+    }
+    // ---- İz paneli orta noktalarında teğet hız: c_w + Wm·σ ----
+    let mut wc = vec![0.0; nwp];
+    let mut wm = vec![0.0; nwp * ns];
+    for w in 0..nwp {
+        let px = 0.5 * (wx[w] + wx[w + 1]);
+        let py = 0.5 * (wy[w] + wy[w + 1]);
+        let l = (wx[w + 1] - wx[w]).hypot(wy[w + 1] - wy[w]);
+        let (tx, ty) = ((wx[w + 1] - wx[w]) / l, (wy[w + 1] - wy[w]) / l);
+        let vg = asm.vortex_unit_velocity(px, py, None);
+        let vgt: Vec<f64> = vg.iter().map(|(vx, vy)| vx * tx + vy * ty).collect();
+        wc[w] = ca * tx + sa * ty + (0..np).map(|k| vgt[k] * g_inv[k]).sum::<f64>();
+        for j in 0..ns {
+            let (x1, y1, x2, y2) = panel_ends(j);
+            let (vx, vy) = source_velocity(x1, y1, x2, y2, px, py, j == n + w);
+            let mut v = vx * tx + vy * ty;
+            for k in 0..np {
+                v += vgt[k] * gmat[k * ns + j];
+            }
+            wm[w * ns + j] = v;
+        }
+    }
+
+    // Yay uzunluğu (profil)
+    let mut sarc = vec![0.0; np];
+    for i in 1..np {
+        sarc[i] = sarc[i - 1] + asm.len[i - 1];
+    }
+    let mut warc = vec![0.0; nw];
+    for w in 1..nw {
+        warc[w] = warc[w - 1] + (wx[w] - wx[w - 1]).hypot(wy[w] - wy[w - 1]);
+    }
+    let gap = asm.te.map(|t| t.4).unwrap_or(0.0);
+
+    // ---- Durum ----
+    // Düğüm bazlı bilinmeyenler: θ, m, z (profil 0..np, iz np..nn)
+    let mut th = vec![0.0; nn];
+    let mut mm = vec![0.0; nn];
+    let mut zz = vec![0.0; nn];
+    let mut regime = vec![Regime::Laminar; nn];
+    for w in 0..nw {
+        regime[np + w] = Regime::Wake;
+    }
+
+    // ue = ue_inv + D·m kurulumu (durma noktası paneli k'ya bağlı)
+    let gamma_of = |mm: &[f64], k: usize| -> Vec<f64> {
+        let sig = sigma(mm, k, &asm, n, nwp, &warc);
+        (0..np).map(|i| g_inv[i] + (0..ns).map(|j| gmat[i * ns + j] * sig[j]).sum::<f64>()).collect()
+    };
+    let find_stag = |g: &[f64]| -> (usize, f64) {
+        // γ'nın + → − geçtiği paneller içinde hücum kenarına (en küçük x)
+        // en yakını; sivri firar kenarındaki sıfır hız geçişleri elenir
+        let ile = (0..np).min_by(|&a, &b| asm.x[a].partial_cmp(&asm.x[b]).unwrap()).unwrap();
+        let mut k = ile.min(n - 2).max(1);
+        let mut best = usize::MAX;
+        for i in 1..n - 1 {
+            if g[i] >= 0.0 && g[i + 1] < 0.0 {
+                let d = i.abs_diff(ile);
+                if d < best {
+                    best = d;
+                    k = i;
+                }
+            }
+        }
+        let s = sarc[k] + (sarc[k + 1] - sarc[k]) * g[k] / (g[k] - g[k + 1]);
+        (k, s)
+    };
+
+    let (mut k, mut sst) = find_stag(&g_inv);
+    let mut xi = vec![0.0; nn];
+    let mut xc = vec![0.0; nn];
+    let set_xi = |k: usize, sst: f64, xi: &mut Vec<f64>, xc: &mut Vec<f64>| {
+        for i in 0..np {
+            xi[i] = if i <= k { (sst - sarc[i]).max(1e-6) } else { (sarc[i] - sst).max(1e-6) };
+            xc[i] = asm.x[i];
+        }
+        let xte = xi[n].max(xi[0]);
+        for w in 0..nw {
+            xi[np + w] = xte + warc[w];
+            xc[np + w] = wx[w];
+        }
+    };
+    set_xi(k, sst, &mut xi, &mut xc);
+
+    let ue_of = |mm: &[f64], k: usize| -> Vec<f64> {
+        let g = gamma_of(mm, k);
+        let sig = sigma(mm, k, &asm, n, nwp, &warc);
+        let mut ue = vec![0.0; nn];
+        for i in 0..np {
+            ue[i] = if i <= k { g[i] } else { -g[i] };
+        }
+        let mid: Vec<f64> = (0..nwp).map(|w| wc[w] + (0..ns).map(|j| wm[w * ns + j] * sig[j]).sum::<f64>()).collect();
+        for w in 0..nw {
+            // İz başlangıcı firar kenarı hızını paylaşır (iki yüzeyin ortalaması)
+            ue[np + w] = if w == 0 {
+                0.5 * (ue[0] + ue[n])
+            } else if w == nw - 1 {
+                mid[nwp - 1]
+            } else {
+                0.5 * (mid[w - 1] + mid[w])
+            };
+        }
+        ue
+    };
+
+    // ---- Başlangıç tahmini: viskoz olmayan ue ile doğrudan yürütme ----
+    {
+        let ue0 = ue_of(&vec![0.0; nn], k);
+        let p = crate::bl::march::BlParams { nu, ncrit: opts.ncrit, cffac: opts.cffac };
+        let sides: [Vec<usize>; 2] = [(0..=k).rev().collect(), (k + 1..np).collect()];
+        for side in &sides {
+            let xs: Vec<f64> = side.iter().map(|&i| xi[i]).collect();
+            let us: Vec<f64> = side.iter().map(|&i| ue0[i].abs().max(1e-4)).collect();
+            let t0 = (0.075 * nu * xs[0] / us[0]).sqrt();
+            let r = crate::bl::march::march(&xs, &us, crate::bl::march::Start::Laminar { theta: t0, hk: 2.216, n: 0.0 }, &p, 1.0);
+            for (q, &i) in side.iter().enumerate() {
+                if let Some(st) = r.stations.get(q) {
+                    th[i] = st.theta;
+                    mm[i] = st.dstar * us[q];
+                    zz[i] = st.z;
+                    regime[i] = if st.turbulent { Regime::Turbulent } else { Regime::Laminar };
+                } else {
+                    // ayrılmadan sonra kaba devam
+                    let prev = side[q - 1];
+                    th[i] = th[prev] * 1.02;
+                    let hk: f64 = 2.5;
+                    mm[i] = hk * th[i] * us[q];
+                    zz[i] = 0.03;
+                    regime[i] = Regime::Turbulent;
+                }
+            }
+            // firar kenarında türbülanslı olmalı
+            let last = *side.last().unwrap();
+            if regime[last] == Regime::Laminar {
+                regime[last] = Regime::Turbulent;
+                zz[last] = 0.03;
+            }
+        }
+        let tt = th[0] + th[n];
+        for w in 0..nw {
+            th[np + w] = tt;
+            mm[np + w] = (mm[0] / ue0[0].abs().max(1e-4) + mm[n] / ue0[n].abs().max(1e-4)) * ue0[np + w].abs().max(0.1);
+            zz[np + w] = 0.03;
+        }
+    }
+
+    if let Some(w) = warm {
+        if w.th.len() == nn {
+            k = w.k;
+            th = w.th.clone();
+            mm = w.mm.clone();
+            zz = w.zz.clone();
+            regime = w.regime.clone();
+            set_xi(k, sst, &mut xi, &mut xc);
+        }
+    }
+
+    let mut prob = Problem {
+        nu,
+        opts: *opts,
+        nn,
+        regime: regime.clone(),
+        xi: xi.clone(),
+        xc: xc.clone(),
+        blocks: vec![],
+        xforce: (0..nn).map(|i| if i <= k { opts.xtr_upper } else { opts.xtr_lower }).collect(),
+        gap,
+    };
+
+    let mut converged = false;
+    let mut iters = 0;
+    for it in 0..opts.max_iter {
+        iters = it + 1;
+        // Durma noktası ve istasyon düzeni
+        let g = gamma_of(&mm, k);
+        let (k_new, s_new) = find_stag(&g);
+        if k_new != k {
+            // taraf değiştiren düğümü durma noktası değerleriyle başlat
+            let moved: Vec<usize> = if k_new > k { (k + 1..=k_new).collect() } else { (k_new + 1..=k).collect() };
+            for i in moved {
+                regime[i] = Regime::Laminar;
+                zz[i] = 0.0;
+            }
+        }
+        let k_old = k;
+        k = k_new;
+        sst = s_new;
+        set_xi(k, sst, &mut xi, &mut xc);
+        if k != k_old {
+            // Taraf değiştiren düğümler ve iki yüzeyin ilk iki istasyonu:
+            // durma noktası benzerlik çözümü (Hiemenz/Thwaites)
+            let ue_now = ue_of(&mm, k);
+            let lo_i = k.min(k_old).saturating_sub(1);
+            let hi_i = (k.max(k_old) + 2).min(n);
+            for i in lo_i..=hi_i {
+                let u = ue_now[i].abs().max(1e-4);
+                th[i] = (0.075 * nu * xi[i] / u).sqrt();
+                mm[i] = 2.216 * th[i] * u;
+                zz[i] = 0.0;
+                regime[i] = Regime::Laminar;
+            }
+        }
+        prob.xi = xi.clone();
+        prob.xc = xc.clone();
+        for i in 0..np {
+            prob.xforce[i] = if i <= k { opts.xtr_upper } else { opts.xtr_lower };
+        }
+        let ue = ue_of(&mm, k);
+
+        // Bölgeler: laminer → (N ≥ Ncrit veya zorlanmış) türbülanslı, firar kenarında zorunlu
+        let sides: [Vec<usize>; 2] = [(0..=k).rev().collect(), (k + 1..np).collect()];
+        for side in &sides {
+            let mut turb = false;
+            for q in 0..side.len() {
+                let i = side[q];
+                let near = xi[side[0]] < 0.3 * (xi[side[1]] - xi[side[0]]);
+                if q == 0 || (q == 1 && near) {
+                    regime[i] = Regime::Laminar;
+                    if q == 1 {
+                        zz[i] = 0.0;
+                    }
+                    continue;
+                }
+                let ip = side[q - 1];
+                if !turb {
+                    let sa_ = St { th: th[ip], m: mm[ip], z: zz[ip], ue: ue[ip], xi: xi[ip], x: xc[ip] };
+                    let sb_ = St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] };
+                    let ca_ = closure(&sa_, Regime::Laminar, nu, 1.0);
+                    let cb_ = closure(&sb_, Regime::Laminar, nu, 1.0);
+                    let n2 = zz[ip] + (xi[i] - xi[ip]) * 0.5 * (ca_.ax + cb_.ax);
+                    let forced = prob.xforce[i] < 1.0 && xc[i] >= prob.xforce[i];
+                    if n2 >= opts.ncrit || forced || q == side.len() - 1 {
+                        turb = true;
+                        if regime[i] != Regime::Turbulent {
+                            // geçiş anında √Cτ başlangıcı
+                            let c = closure(&St { z: 0.01, ..sb_ }, Regime::Turbulent, nu, opts.cffac);
+                            zz[i] = (CTRCON * (-CTRCEX / (c.hk - 1.0)).exp() * c.cq).max(1e-4);
+                        }
+                        regime[i] = Regime::Turbulent;
+                    } else {
+                        if regime[i] != Regime::Laminar {
+                            zz[i] = n2;
+                        }
+                        regime[i] = Regime::Laminar;
+                    }
+                } else {
+                    if regime[i] != Regime::Turbulent {
+                        zz[i] = zz[ip].max(1e-4);
+                    }
+                    regime[i] = Regime::Turbulent;
+                }
+            }
+        }
+        if std::env::var("GR_DEBUG").is_ok() {
+            let first_turb = |side: &Vec<usize>| side.iter().position(|&i| regime[i] == Regime::Turbulent).map(|q| side[q]);
+            eprintln!("    geçiş düğümü üst={:?} alt={:?}", first_turb(&sides[0]), first_turb(&sides[1]));
+        }
+        prob.regime = regime.clone();
+
+        // Bloklar. İlk düğüm durma noktasına çok yakınsa (komşu aralığın
+        // %30'undan az) zincir ikinci düğümden başlar; ilk düğüm kendi
+        // benzerlik koşuluyla ayrık çözülür (ue ≈ 0 civarında işaret
+        // değişiminin denklemi pürüzlü yapmasını önler).
+        let mut blocks = vec![];
+        for side in &sides {
+            let near = xi[side[0]] < 0.3 * (xi[side[1]] - xi[side[0]]);
+            let q0 = usize::from(near);
+            if near {
+                blocks.push(Block::Stag(side[0]));
+            }
+            blocks.push(Block::Stag(side[q0]));
+            for q in q0 + 1..side.len() {
+                blocks.push(Block::Interval(side[q - 1], side[q]));
+            }
+        }
+        blocks.push(Block::WakeStart(0, n, np));
+        for w in 1..nw {
+            blocks.push(Block::Interval(np + w - 1, np + w));
+        }
+        if std::env::var("GR_DEBUG").is_ok() {
+            let mut cnt = vec![0; nn];
+            for &b in &blocks {
+                cnt[Problem::owner(b)] += 1;
+            }
+            let bad: Vec<(usize, i32)> = cnt.iter().enumerate().filter(|(_, c)| **c != 1).map(|(i, c)| (i, *c)).collect();
+            if !bad.is_empty() {
+                eprintln!("  blok sahipliği hatalı: {:?} (k={k}, ξ0={:.2e}/{:.2e})", bad, xi[k], xi[k + 1]);
+            }
+        }
+        prob.blocks = blocks;
+
+        // D matrisi (ue_i'nin m_j'ye duyarlılığı) — sütun sütun
+        let dmat = build_d(&asm, &gmat, &wm, k, n, nw, nwp, ns, &warc);
+
+        // Artıklar ve Jacobian
+        let stations: Vec<St> = (0..nn).map(|i| St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] }).collect();
+        let nv = 3 * nn;
+        let mut jac = vec![0.0; nv * nv];
+        let mut res = vec![0.0; nv];
+        for &blk in &prob.blocks {
+            let row = 3 * Problem::owner(blk);
+            let r0 = prob.residual(blk, &stations);
+            res[row..row + 3].copy_from_slice(&r0);
+            for &d in &Problem::deps(blk) {
+                // yerel: θ, m, z (ue sabit)
+                for v in 0..3 {
+                    let mut st = stations.clone();
+                    let base = match v {
+                        0 => st[d].th,
+                        1 => st[d].m,
+                        _ => st[d].z,
+                    };
+                    let h = 1e-6 * base.abs().max(if v == 2 { 1e-4 } else { 1e-10 });
+                    match v {
+                        0 => st[d].th += h,
+                        1 => st[d].m += h,
+                        _ => st[d].z += h,
+                    }
+                    let r1 = prob.residual(blk, &st);
+                    for e in 0..3 {
+                        jac[(row + e) * nv + 3 * d + v] += (r1[e] - r0[e]) / h;
+                    }
+                }
+                // ue üzerinden: ∂R/∂ue_d · D[d][j] → m_j sütunlarına
+                let mut st = stations.clone();
+                let h = 1e-7 * st[d].ue.abs().max(1e-4);
+                st[d].ue += h;
+                let r1 = prob.residual(blk, &st);
+                for e in 0..3 {
+                    let dr = (r1[e] - r0[e]) / h;
+                    if dr != 0.0 {
+                        let jrow = &mut jac[(row + e) * nv..(row + e + 1) * nv];
+                        for j in 0..nn {
+                            jrow[3 * j + 1] += dr * dmat[d * nn + j];
+                        }
+                    }
+                }
+            }
+        }
+        if std::env::var("GR_JACCHECK").is_ok() && it == 0 {
+            let full = |th: &[f64], mm: &[f64], zz: &[f64]| -> Vec<f64> {
+                let ue = ue_of(mm, k);
+                let st: Vec<St> = (0..nn).map(|i| St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] }).collect();
+                let mut r = vec![0.0; nv];
+                for &blk in &prob.blocks {
+                    let row = 3 * Problem::owner(blk);
+                    r[row..row + 3].copy_from_slice(&prob.residual(blk, &st));
+                }
+                r
+            };
+            let r0 = full(&th, &mm, &zz);
+            for &j in &[1usize, 40, k, k + 1, 120, n, np, np + 5, nn - 1] {
+                let mut m2 = mm.clone();
+                let h = 1e-6 * mm[j].abs().max(1e-10);
+                m2[j] += h;
+                let r1 = full(&th, &m2, &zz);
+                let mut worst: (f64, usize, f64, f64) = (0.0, 0, 0.0, 0.0);
+                for q in 0..nv {
+                    let fd = (r1[q] - r0[q]) / h;
+                    let an = jac[q * nv + 3 * j + 1];
+                    let e = (fd - an).abs() / (fd.abs().max(an.abs()).max(1e-3));
+                    if e > worst.0 {
+                        worst = (e, q, fd, an);
+                    }
+                }
+                eprintln!("  dR/dm[{j}]: en kötü bağıl fark {:.2e} satır {}/{} fd={:.4e} jac={:.4e}", worst.0, worst.1 / 3, worst.1 % 3, worst.2, worst.3);
+            }
+        }
+        if std::env::var("GR_DEBUG").is_ok() {
+            let bad_r: Vec<usize> = (0..nv).filter(|&q| !res[q].is_finite()).map(|q| q / 3).collect();
+            let bad_j = jac.iter().filter(|v| !v.is_finite()).count();
+            let bad_d = dmat.iter().filter(|v| !v.is_finite()).count();
+            if !bad_r.is_empty() || bad_j > 0 || bad_d > 0 {
+                eprintln!("  NaN: artık düğümleri {:?} jac {} D {}", &bad_r[..bad_r.len().min(8)], bad_j, bad_d);
+            }
+        }
+        let jac_dbg = if std::env::var("GR_DEBUG").is_ok() { jac.clone() } else { vec![] };
+        let Some(lu) = Lu::factor(jac, nv) else {
+            if std::env::var("GR_DEBUG").is_ok() {
+                eprintln!("  LU tekil (it={it})");
+            let zr: Vec<usize> = (0..nv).filter(|&q| (0..nv).all(|c| jac_dbg[q * nv + c] == 0.0)).collect();
+            let zc: Vec<usize> = (0..nv).filter(|&c| (0..nv).all(|q| jac_dbg[q * nv + c] == 0.0)).collect();
+            eprintln!("  sıfır satır {:?} sıfır sütun {:?}", zr.iter().map(|q| (q / 3, q % 3)).collect::<Vec<_>>(), zc.iter().map(|q| (q / 3, q % 3)).collect::<Vec<_>>());
+            for &i in &[0usize, 1, n - 1, n, np] {
+                eprintln!("  node {i} reg={:?} ue={:+.4e} th={:.3e} m={:.3e} z={:.3e} xi={:.4e}", regime[i], ue[i], th[i], mm[i], zz[i], xi[i]);
+            }
+            }
+            break;
+        };
+        let dx = lu.solve(res.iter().map(|v| -v).collect());
+
+        // Sönümleme (XFOIL'deki gibi bağıl değişim sınırları)
+        let mut rlx: f64 = 1.0;
+        let mut dmax: f64 = 0.0;
+        let mut dmax_at = (0usize, 0usize);
+        for i in 0..nn {
+            let dth = dx[3 * i] / th[i];
+            let dm = dx[3 * i + 1] / mm[i].abs().max(1e-10);
+            if dth.abs() > dmax {
+                dmax_at = (i, 0);
+            }
+            if dm.abs() > dmax.max(dth.abs()) {
+                dmax_at = (i, 1);
+            }
+            dmax = dmax.max(dth.abs()).max(dm.abs());
+            if dth < -0.5 {
+                rlx = rlx.min(-0.5 / dth);
+            }
+            if dth > 1.5 {
+                rlx = rlx.min(1.5 / dth);
+            }
+            if dm < -0.5 {
+                rlx = rlx.min(-0.5 / dm);
+            }
+            if dm > 1.5 {
+                rlx = rlx.min(1.5 / dm);
+            }
+            if regime[i] == Regime::Laminar {
+                if dx[3 * i + 2].abs() > 2.0 {
+                    rlx = rlx.min(2.0 / dx[3 * i + 2].abs());
+                }
+            } else {
+                let ds = dx[3 * i + 2] / zz[i].max(1e-5);
+                if ds < -0.5 {
+                    rlx = rlx.min(-0.5 / ds);
+                }
+                if ds > 1.5 {
+                    rlx = rlx.min(1.5 / ds);
+                }
+            }
+        }
+        if std::env::var("GR_DEBUG").is_ok() && it == 4 {
+            let v: Vec<String> = (np..nn).map(|i| format!("{:+.2}", dx[3 * i + 1] / mm[i])).collect();
+            eprintln!("    iz Δm/m: {}", v.join(" "));
+            let v: Vec<String> = (0..6).map(|i| format!("{:+.2}", dx[3 * i + 1] / mm[i])).collect();
+            eprintln!("    TE üst Δm/m (0..5): {}", v.join(" "));
+        }
+        for i in 0..nn {
+            th[i] += rlx * dx[3 * i];
+            mm[i] += rlx * dx[3 * i + 1];
+            zz[i] += rlx * dx[3 * i + 2];
+            th[i] = th[i].max(1e-10);
+            // δ* sınırı (XFOIL DSLIM benzeri): Hk alt sınırın altına düşmesin
+            let hmin = if regime[i] == Regime::Wake { 1.00105 } else { 1.02 };
+            let uei = ue[i].abs().max(1e-6);
+            mm[i] = mm[i].max(hmin * th[i] * uei);
+            if regime[i] != Regime::Laminar {
+                zz[i] = zz[i].max(1e-6);
+            } else {
+                zz[i] = zz[i].max(0.0);
+            }
+        }
+        if std::env::var("GR_DEBUG").is_ok() {
+            let rn = (res.iter().map(|v| v * v).sum::<f64>() / nv as f64).sqrt();
+            let (mut wr, mut wi) = (0.0f64, 0);
+            for (q, v) in res.iter().enumerate() {
+                if v.abs() > wr {
+                    wr = v.abs();
+                    wi = q;
+                }
+            }
+            eprintln!("it={it:>2} k={k} rms={rn:.3e} maxres={wr:.3e}@{}/{} dmax={dmax:.3e}@{:?} rlx={rlx:.3}", wi / 3, wi % 3, dmax_at);
+            if it == 0 {
+                for i in [0usize, 1, k - 1, k, k + 1, k + 2, n - 1, n, np, np + 1, nn - 1] {
+                    eprintln!("  node {i:>3} reg={:?} xi={:.4e} ue={:+.4} th={:.3e} m={:.3e} H={:.3} z={:.3e}", regime[i], xi[i], ue[i], th[i], mm[i], mm[i] / ue[i].abs().max(1e-9) / th[i], zz[i]);
+                }
+            }
+        }
+        if dmax * rlx < 1e-5 {
+            converged = true;
+            break;
+        }
+    }
+
+    // ---- Sonuçlar ----
+    let g = gamma_of(&mm, k);
+    let ue = ue_of(&mm, k);
+    let cp: Vec<f64> = g.iter().map(|v| 1.0 - v * v).collect();
+    let (cl, cm) = forces(&asm.x, &asm.y, &g, a);
+    let last = nn - 1;
+    let hw = mm[last] / ue[last] / th[last];
+    let cd = 2.0 * th[last] * ue[last].abs().powf(0.5 * (hw + 5.0));
+    // sürtünme sürüklemesi: τ_w akış yönünde
+    let mut cdf = 0.0;
+    for i in 0..n {
+        let ci = |j: usize| {
+            let s = St { th: th[j], m: mm[j], z: zz[j], ue: ue[j], xi: xi[j], x: xc[j] };
+            let c = closure(&s, regime[j], nu, opts.cffac);
+            c.cf * ue[j] * ue[j]
+        };
+        let (dxp, dyp) = (asm.x[i + 1] - asm.x[i], asm.y[i + 1] - asm.y[i]);
+        // yüzey yönü: üstte akış düğüm azalan yönde
+        let along = if i < k { -(dxp * ca + dyp * sa) } else if i > k { dxp * ca + dyp * sa } else { 0.0 };
+        cdf += 0.5 * (ci(i) + ci(i + 1)) * along.abs() * along.signum();
+    }
+    let xtr = |side: &[usize]| -> f64 {
+        for q in 1..side.len() {
+            let (ia, ib) = (side[q - 1], side[q]);
+            if regime[ia] == Regime::Laminar && regime[ib] == Regime::Turbulent {
+                let sa_ = St { th: th[ia], m: mm[ia], z: zz[ia], ue: ue[ia], xi: xi[ia], x: xc[ia] };
+                let sb_ = St { th: th[ib], m: mm[ib], z: zz[ib], ue: ue[ib], xi: xi[ib], x: xc[ib] };
+                let f = prob.transition_fraction(&sa_, &sb_, ia);
+                return xc[ia] + f * (xc[ib] - xc[ia]);
+            }
+        }
+        1.0
+    };
+    let up: Vec<usize> = (0..=k).rev().collect();
+    let lo: Vec<usize> = (k + 1..np).collect();
+    let wk: Vec<usize> = (np..nn).collect();
+    let surf = |ids: &[usize]| SurfaceData {
+        x: ids.iter().map(|&i| xc[i]).collect(),
+        ue: ids.iter().map(|&i| ue[i]).collect(),
+        theta: ids.iter().map(|&i| th[i]).collect(),
+        dstar: ids.iter().map(|&i| mm[i] / ue[i].abs().max(1e-9)).collect(),
+        cf: ids
+            .iter()
+            .map(|&i| closure(&St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] }, regime[i], nu, opts.cffac).cf)
+            .collect(),
+        hk: ids.iter().map(|&i| mm[i] / ue[i].abs().max(1e-9) / th[i]).collect(),
+    };
+    Ok(ViscousResult {
+        alpha_deg,
+        cl,
+        cd,
+        cdf,
+        cdp: cd - cdf,
+        cm,
+        xtr_upper: xtr(&up),
+        xtr_lower: xtr(&lo),
+        converged,
+        iterations: iters,
+        cp,
+        upper: surf(&up),
+        lower: surf(&lo),
+        wake: surf(&wk),
+        state: ViscousState { k, th: th.clone(), mm: mm.clone(), zz: zz.clone(), regime: regime.clone() },
+    })
+}
+
+/// Panel kaynak şiddetleri σ (profil n + iz nwp), kütle açığından
+fn sigma(mm: &[f64], k: usize, asm: &Assembly, n: usize, nwp: usize, warc: &[f64]) -> Vec<f64> {
+    let np = n + 1;
+    let mut s = vec![0.0; n + nwp];
+    for j in 0..n {
+        s[j] = if j < k {
+            (mm[j] - mm[j + 1]) / asm.len[j]
+        } else if j == k {
+            (mm[j] + mm[j + 1]) / asm.len[j]
+        } else {
+            (mm[j + 1] - mm[j]) / asm.len[j]
+        };
+    }
+    for w in 0..nwp {
+        s[n + w] = (mm[np + w + 1] - mm[np + w]) / (warc[w + 1] - warc[w]);
+    }
+    s
+}
+
+/// D[i][j] = ∂ue_i/∂m_j
+#[allow(clippy::too_many_arguments)]
+fn build_d(asm: &Assembly, gmat: &[f64], wm: &[f64], k: usize, n: usize, nw: usize, nwp: usize, ns: usize, warc: &[f64]) -> Vec<f64> {
+    let np = n + 1;
+    let nn = np + nw;
+    let mut d = vec![0.0; nn * nn];
+    let mut unit = vec![0.0; nn];
+    for j in 0..nn {
+        unit[j] = 1.0;
+        let sig = sigma(&unit, k, asm, n, nwp, warc);
+        unit[j] = 0.0;
+        // σ seyrek: sıfır olmayanlar
+        let nz: Vec<(usize, f64)> = sig.iter().enumerate().filter(|(_, v)| **v != 0.0).map(|(i, v)| (i, *v)).collect();
+        for i in 0..np {
+            let dg: f64 = nz.iter().map(|&(p, v)| gmat[i * ns + p] * v).sum();
+            d[i * nn + j] = if i <= k { dg } else { -dg };
+        }
+        let mid: Vec<f64> = (0..nwp).map(|w| nz.iter().map(|&(p, v)| wm[w * ns + p] * v).sum()).collect();
+        for w in 0..nw {
+            d[(np + w) * nn + j] = if w == 0 {
+                0.5 * (d[j] + d[n * nn + j])
+            } else if w == nw - 1 {
+                mid[nwp - 1]
+            } else {
+                0.5 * (mid[w - 1] + mid[w])
+            };
+        }
+    }
+    d
+}
+
+/// Basınç integrali: (Cl, Cm c/4)
+fn forces(x: &[f64], y: &[f64], gamma: &[f64], a: f64) -> (f64, f64) {
+    let n = x.len() - 1;
+    let (mut fx, mut fy, mut mz) = (0.0, 0.0, 0.0);
+    for j in 0..n {
+        let dx = x[j + 1] - x[j];
+        let dy = y[j + 1] - y[j];
+        let gm = 0.5 * (gamma[j] + gamma[j + 1]);
+        let cp_avg = ((1.0 - gamma[j] * gamma[j]) + 4.0 * (1.0 - gm * gm) + (1.0 - gamma[j + 1] * gamma[j + 1])) / 6.0;
+        let px = -cp_avg * dy;
+        let py = cp_avg * dx;
+        fx += px;
+        fy += py;
+        let xm = 0.5 * (x[j] + x[j + 1]) - 0.25;
+        let ym = 0.5 * (y[j] + y[j + 1]);
+        mz += xm * py - ym * px;
+    }
+    (fy * a.cos() - fx * a.sin(), -mz)
+}

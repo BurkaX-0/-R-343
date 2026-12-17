@@ -8,6 +8,7 @@ pub mod io;
 pub mod naca;
 pub mod panel;
 pub mod spline;
+pub mod viscous;
 
 use spline::Spline;
 
@@ -171,14 +172,23 @@ impl Airfoil {
         let n_lo = n - 1 - n_up;
         let mut x = Vec::with_capacity(n);
         let mut y = Vec::with_capacity(n);
-        let cos_dist = |k: usize, m: usize| 0.5 * (1.0 - (std::f64::consts::PI * k as f64 / m as f64).cos());
+        // Hücum kenarından (u=0) firar kenarına (u=1) dağılım: yarım ve tam
+        // kosinüs karışımı. Hücum kenarında sık; firar kenarında panel boyu
+        // ortalamanın ~0.8'i (çok küçük TE panelleri viskoz kaynak
+        // şiddetlerini kararsızlaştırır; XFOIL de TE'de seyrekleştirir).
+        let dist = |u: f64| {
+            use std::f64::consts::PI;
+            0.5 * (1.0 - (0.5 * PI * u).cos()) + 0.25 * (1.0 - (PI * u).cos())
+        };
         for k in 0..n_up {
-            let t = s_le * cos_dist(k, n_up);
+            // üst yüzey: TE'den LE'ye
+            let u = 1.0 - k as f64 / n_up as f64;
+            let t = s_le * (1.0 - dist(u));
             x.push(sx.eval(t).0);
             y.push(sy.eval(t).0);
         }
         for k in 0..=n_lo {
-            let t = s_le + (s_end - s_le) * cos_dist(k, n_lo);
+            let t = s_le + (s_end - s_le) * dist(k as f64 / n_lo as f64);
             x.push(sx.eval(t).0);
             y.push(sy.eval(t).0);
         }
