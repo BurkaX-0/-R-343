@@ -19,6 +19,8 @@ pub struct BlParams {
     pub nu: f64,
     /// Kritik amplifikasyon üssü (XFOIL varsayılanı 9)
     pub ncrit: f64,
+    /// Türbülanslı Cf çarpanı (1.0 = XFOIL uyumlu)
+    pub cffac: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,7 +69,7 @@ fn rhs(turb: bool, y: V3, ue: f64, due: f64, p: &BlParams) -> V3 {
         let hs_h = (hs_turb(hk + d, rt) - hs_turb(hk - d, rt)) / (2.0 * d);
         let dr = rt * 1e-6;
         let hs_r = (hs_turb(hk, rt + dr) - hs_turb(hk, rt - dr)) / (2.0 * dr);
-        (cf_turb(hk, rt), hs, di_turb(hk, rt, hs, h, z) * hs, hs_h, hs_r)
+        (cf_turb_f(hk, rt, p.cffac), hs, di_turb(hk, rt, hs, h, z, p.cffac) * hs, hs_h, hs_r)
     };
     let g = due / ue;
     let dth = 0.5 * cf - (h + 2.0) * th * g;
@@ -186,7 +188,7 @@ pub fn march(x: &[f64], ue: &[f64], start: Start, p: &BlParams, max_dx: f64) -> 
             theta: y[0],
             hk: y[1],
             dstar: y[0] * y[1],
-            cf: if turb { cf_turb(y[1], rt) } else { cf_lam(y[1], rt) },
+            cf: if turb { cf_turb_f(y[1], rt, p.cffac) } else { cf_lam(y[1], rt) },
             z: y[2],
             turbulent: turb,
         }
@@ -249,7 +251,7 @@ mod tests {
     /// Blasius düz levha: θ = 0.664·x/√Re_x, H = 2.591 (tam benzerlik çözümü)
     #[test]
     fn blasius_flat_plate() {
-        let p = BlParams { nu: 1e-5, ncrit: 1e9 };
+        let p = BlParams { nu: 1e-5, ncrit: 1e9, cffac: 1.0 };
         let x = grid(1e-3, 1.0, 200);
         let ue = vec![1.0; x.len()];
         let th0 = 0.664 * x[0] / (x[0] / p.nu).sqrt();
@@ -268,7 +270,7 @@ mod tests {
     /// Hiemenz durma noktası akışı ue = a·x: θ = 0.2923·√(ν/a), H = 2.216
     #[test]
     fn hiemenz_stagnation() {
-        let p = BlParams { nu: 1e-4, ncrit: 1e9 };
+        let p = BlParams { nu: 1e-4, ncrit: 1e9, cffac: 1.0 };
         let x = grid(1e-3, 0.5, 100);
         let ue = x.clone(); // a = 1
         let th0 = 0.2923 * p.nu.sqrt();
@@ -278,24 +280,30 @@ mod tests {
         assert!((last.hk - 2.216).abs() < 0.03, "Hk={}", last.hk);
     }
 
-    /// Türbülanslı düz levha: White (2006) Cf = 0.455/ln²(0.06·Re_x).
-    /// Drela–Giles kapanışları (ve XFOIL) düz levha Cf'yi korelasyonun
-    /// ~%7–10 altında verir; bkz. `xfoil_flat_plate` (XFOIL ile fark %2.6).
+    /// Türbülanslı düz levha (kalibre model): yerel Cf White (2006)
+    /// Cf = 0.455/ln²(0.06·Re_x) ile, toplam sürükleme Kármán–Schoenherr
+    /// 1/√C_F = 4.13·log10(Re_L·C_F) ile, ikisi de %5 içinde.
     #[test]
     fn turbulent_flat_plate() {
-        let p = BlParams { nu: 1e-6, ncrit: 9.0 };
-        let x = grid(0.05, 10.0, 200);
+        let p = BlParams { nu: 1e-7, ncrit: 9.0, cffac: CFFAC_CALIBRATED };
+        let x: Vec<f64> = (0..500).map(|i| 1e-3 * (1e3f64).powf(i as f64 / 499.0)).collect();
         let ue = vec![1.0; x.len()];
         let rex0 = x[0] / p.nu;
         let th0 = 0.036 * x[0] * rex0.powf(-0.2);
-        let r = march(&x, &ue, Start::Turbulent { theta: th0, hk: 1.4 }, &p, 0.02);
+        let r = march(&x, &ue, Start::Turbulent { theta: th0, hk: 1.4 }, &p, 0.005);
         assert!(r.x_separation.is_none());
-        for s in r.stations.iter().filter(|s| s.x > 0.5) {
+        for s in r.stations.iter().filter(|s| s.x / p.nu > 1e6) {
             let rex = s.x / p.nu;
             let white = 0.455 / (0.06 * rex).ln().powi(2);
             let e = (s.cf - white).abs() / white;
-            assert!(e < 0.12, "Re_x={rex:.2e}: Cf={:.5} White={white:.5} hata={e:.3}", s.cf);
+            assert!(e < 0.05, "Re_x={rex:.2e}: Cf={:.5} White={white:.5} hata={e:.3}", s.cf);
         }
+        let cd = 2.0 * r.stations.last().unwrap().theta;
+        let mut ks: f64 = 0.003;
+        for _ in 0..60 {
+            ks = (1.0 / (4.13 * (1e7 * ks).log10())).powi(2);
+        }
+        assert!((cd - ks).abs() / ks < 0.05, "C_F={cd:.5} K–S={ks:.5}");
         let h = r.stations.last().unwrap().hk;
         assert!(h > 1.25 && h < 1.40, "Hk={h}");
     }
@@ -305,7 +313,7 @@ mod tests {
     /// asıl doğrulama profillerde XFOIL'in geçiş noktasıyla yapılır.
     #[test]
     fn flat_plate_natural_transition() {
-        let p = BlParams { nu: 1e-6, ncrit: 9.0 };
+        let p = BlParams { nu: 1e-6, ncrit: 9.0, cffac: 1.0 };
         let x = grid(1e-3, 6.0, 400);
         let ue = vec![1.0; x.len()];
         let th0 = 0.664 * x[0] / (x[0] / p.nu).sqrt();
@@ -322,7 +330,7 @@ mod tests {
     /// İntegral yöntemler ~%5 içinde verir; yürütücü tekillikte durur.
     #[test]
     fn howarth_separation() {
-        let p = BlParams { nu: 1e-5, ncrit: 1e9 };
+        let p = BlParams { nu: 1e-5, ncrit: 1e9, cffac: 1.0 };
         let x = grid(1e-3, 1.2, 300);
         let ue: Vec<f64> = x.iter().map(|v| 1.0 - v / 8.0).collect();
         let th0 = 0.664 * x[0] / (x[0] / p.nu).sqrt();
@@ -336,6 +344,7 @@ mod tests {
 #[cfg(test)]
 mod xfoil_flat_plate {
     use super::*;
+    use crate::bl::closure::CFFAC_XFOIL;
 
     /// XFOIL 6.99, NACA 0001 (≈ düz levha), Re = 1e7, α = 0, geçiş x/c = 0.001'de
     /// zorlanmış: Cd = 0.00580. Aynı durum yürütücüyle: Squire–Young (ue = 1
@@ -343,7 +352,7 @@ mod xfoil_flat_plate {
     /// olsa basınç sürüklemesi ekler; fark %3'ün altında olmalı.
     #[test]
     fn tripped_plate_drag_matches_xfoil() {
-        let p = BlParams { nu: 1e-7, ncrit: 9.0 };
+        let p = BlParams { nu: 1e-7, ncrit: 9.0, cffac: CFFAC_XFOIL };
         let x: Vec<f64> = (0..400).map(|i| 1e-3 * (1.0f64 / 1e-3).powf(i as f64 / 399.0)).collect();
         let ue = vec![1.0; x.len()];
         let rex0 = x[0] / p.nu;
