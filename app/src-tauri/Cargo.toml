@@ -1,0 +1,13 @@
+[package]
+name = "gr-343"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+gr-core = { path = "../../crates/gr-core" }

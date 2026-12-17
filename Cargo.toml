@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/gr-core", "app/src-tauri"]
+# Linux test ortamında yalnızca çekirdek derlenir; masaüstü uygulaması CI'da Windows'ta derlenir
+default-members = ["crates/gr-core"]
+
+[workspace.package]
+edition = "2021"
+license = "UNLICENSED"
+
+# Boyut bütçesi: en küçük ikili dosya
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
