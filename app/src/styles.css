@@ -1,0 +1,124 @@
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./fonts/ahn-subset.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: block;
+}
+
+:root {
+  /* Uçuş testi boya düzeninden türetilmiş palet */
+  --film: #e6eaed;       /* çizim filmi zemini */
+  --sheet: #f3f5f6;      /* çalışma yüzeyi */
+  --ink: #1e2833;        /* mürekkep */
+  --ink-2: #5a6875;      /* ikincil metin */
+  --rule: #c5ced6;       /* ızgara ve çizgiler */
+  --test: #d4461a;       /* uçuş testi turuncusu: yalnızca seçim ve vurgu */
+  --data: #2a5c8a;       /* grafik verisi */
+
+  --font: "Atkinson Hyperlegible Next", "Segoe UI", system-ui, sans-serif;
+  /* tipografik ölçek (1.2 oranı) */
+  --t-1: 0.833rem;
+  --t0: 1rem;
+  --t1: 1.2rem;
+  --t2: 1.44rem;
+  --t4: 2.488rem;
+  font-size: 15px;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #app { height: 100%; margin: 0; }
+
+body {
+  background: var(--film);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: var(--t0);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+button { font: inherit; color: inherit; }
+
+:focus-visible { outline: 2px solid var(--test); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+
+/* ---- Uygulama çerçevesi ---- */
+.frame { display: grid; grid-template-rows: 1fr auto; height: 100%; }
+
+.status {
+  display: flex;
+  border-top: 1px solid var(--rule);
+  background: var(--sheet);
+  font-size: var(--t-1);
+  color: var(--ink-2);
+}
+.status > span { padding: 4px 12px; border-right: 1px solid var(--rule); }
+.status > span:last-child { margin-left: auto; border-right: 0; border-left: 1px solid var(--rule); }
+
+/* ---- Giriş ekranı ---- */
+.start {
+  padding: 48px 56px 32px;
+  overflow: auto;
+  max-width: 1180px;
+}
+
+.brand { display: flex; align-items: flex-end; gap: 20px; }
+.brand svg { display: block; height: 64px; width: auto; }
+.brand p { margin: 0 0 6px; color: var(--ink-2); max-width: 46ch; }
+
+.start h2 {
+  font-size: var(--t1);
+  font-weight: 600;
+  margin: 56px 0 16px;
+}
+
+.vehicles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 1px solid var(--rule); background: var(--sheet); }
+
+.vehicle {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  text-align: left;
+  padding: 20px 22px 22px;
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--rule);
+  cursor: pointer;
+}
+.vehicle:last-child { border-right: 0; }
+.vehicle svg { width: 100%; height: auto; margin-bottom: 14px; }
+.vehicle .draw { stroke: var(--ink); fill: none; stroke-width: 1.4; transition: stroke 120ms linear; }
+.vehicle .dim { stroke: var(--ink-2); fill: none; stroke-width: 0.8; }
+.vehicle .dimtext { fill: var(--ink-2); font-size: 9px; font-family: var(--font); }
+.vehicle .disc { stroke: var(--ink-2); fill: none; stroke-width: 0.8; stroke-dasharray: 3 3; }
+.vehicle strong { font-size: var(--t2); font-weight: 650; }
+.vehicle span { color: var(--ink-2); margin-top: 4px; }
+.vehicle:hover .draw, .vehicle:focus-visible .draw { stroke: var(--test); }
+.vehicle:hover { background: #fff; }
+
+.recent h2 { margin-top: 48px; }
+.recent p { margin: 0; color: var(--ink-2); }
+
+/* ---- Modül çerçevesi (geçici) ---- */
+.module { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+.module header {
+  display: flex; align-items: center; gap: 16px;
+  padding: 8px 16px; border-bottom: 1px solid var(--rule); background: var(--sheet);
+}
+.module header button {
+  background: transparent; border: 1px solid var(--rule); border-radius: 2px;
+  padding: 3px 10px; cursor: pointer;
+}
+.module header button:hover { border-color: var(--ink-2); }
+.module main { padding: 32px; color: var(--ink-2); }
+
+@media (max-width: 760px) {
+  .start { padding: 28px 20px; }
+  .vehicles { grid-template-columns: 1fr; }
+  .vehicle { border-right: 0; border-bottom: 1px solid var(--rule); }
+  .vehicle:last-child { border-bottom: 0; }
+}

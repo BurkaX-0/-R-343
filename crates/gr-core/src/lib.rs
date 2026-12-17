@@ -1,0 +1,7 @@
+//! ΓR-343 hesap çekirdeği.
+//!
+//! Kural: her fiziksel model kaynağıyla birlikte yazılır ve
+//! yayımlanmış referans değerlere karşı test edilir.
+
+pub mod atmosphere;
+pub mod units;
