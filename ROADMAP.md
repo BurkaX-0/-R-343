@@ -30,7 +30,8 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 ### Faz 2: Profil (airfoil) modülü
 - [x] NACA 4/5 üretici (dik = resmi tanım, düşey = XFOIL uyumlu), Selig/Lednicer .dat, normalize, yeniden panelleme
 - [x] Viskoz olmayan lineer vorteks çözücü + küt firar kenarı paneli. XFOIL 6.99 ile: ΔCl ≤ 0.0007, ΔCm ≤ 0.0002, ΔCp ≤ 0.008; Joukowski tam çözümü < %0.5
-- [ ] Viskoz sınır tabakası (sıradaki)
+- [x] Sınır tabakası kapanışları + eᴺ geçiş + gecikme denklemi; doğrudan yürütücü. Blasius θ %1, Hiemenz %2, Howarth ayrılma %3, XFOIL düz levha Cd farkı %2.6
+- [ ] Viskoz–viskoz olmayan bağlaşım (Newton, iz dahil) → Cd, geçiş, polar (sıradaki)
 - İçe aktarma (Selig/Lednicer, UIUC), NACA 4/5 üretici, profil düzenleme (kamber, kalınlık, flap, yeniden panelleme)
 - İnviskid panel yöntemi (lineer vorteks), viskoz sınır tabakası + eᴺ geçiş, viskoz-inviskid etkileşim
 - Polar üretimi (α, Re, Mach, Ncrit taraması), Cp ve sınır tabakası grafikleri
