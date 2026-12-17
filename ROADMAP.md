@@ -32,7 +32,9 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - [x] Viskoz olmayan lineer vorteks çözücü + küt firar kenarı paneli. XFOIL 6.99 ile: ΔCl ≤ 0.0007, ΔCm ≤ 0.0002, ΔCp ≤ 0.008; Joukowski tam çözümü < %0.5
 - [x] Sınır tabakası kapanışları + eᴺ geçiş + gecikme denklemi; doğrudan yürütücü. Blasius θ %1, Hiemenz %2, Howarth ayrılma %3, XFOIL düz levha Cd farkı %2.6
 - [x] Viskoz–viskoz olmayan bağlaşım (Newton, iz dahil), polar taraması (sürekli başlatma + yedek stratejiler). XFOIL ile (NACA 0012/2412, Re 1e6, α 0–8°): ΔCd ≤ %1.7, ΔCl ≤ 0.007, Δxtr ≤ 0.003
-- [ ] Sivri TE α=0 yakınsama, hız (blok eliminasyon), arayüze bağlama
+- [x] Sivri TE yakınsaması, 12× hız (seyrek-önce sütun sıralaması + vektörleşen LU): ~0.2 s/nokta
+- [ ] AÇIK: sivri TE'de düşük/yüksek α Cl farkı XFOIL'e göre 0.02–0.036 (Cd ve geçiş uyumlu)
+- [ ] Viskoz analizi arayüze bağlama (polarlar, sınır tabakası grafikleri)
 - [ ] Profil veritabanı (UIUC/Airfoiltools, ~1600 profil) gömülü ve aranabilir
 - İçe aktarma (Selig/Lednicer, UIUC), NACA 4/5 üretici, profil düzenleme (kamber, kalınlık, flap, yeniden panelleme)
 - İnviskid panel yöntemi (lineer vorteks), viskoz sınır tabakası + eᴺ geçiş, viskoz-inviskid etkileşim

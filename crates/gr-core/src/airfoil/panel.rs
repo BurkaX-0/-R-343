@@ -272,12 +272,16 @@ impl Lu {
                 piv.swap(k, p);
             }
             let d = a[k * n + k];
-            for i in k + 1..n {
-                let f = a[i * n + k] / d;
-                a[i * n + k] = f;
+            // Pivot satırını ayır; alt satırlar sınır kontrolsüz, vektörleşebilir döngüyle
+            let (top, bottom) = a.split_at_mut((k + 1) * n);
+            let prow = &top[k * n + k + 1..k * n + n];
+            for row in bottom.chunks_exact_mut(n) {
+                let f = row[k] / d;
+                row[k] = f;
                 if f != 0.0 {
-                    for c in k + 1..n {
-                        a[i * n + c] -= f * a[k * n + c];
+                    let tail = &mut row[k + 1..n];
+                    for (t, &pv) in tail.iter_mut().zip(prow) {
+                        *t -= f * pv;
                     }
                 }
             }
