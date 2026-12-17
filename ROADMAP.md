@@ -8,6 +8,14 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - **Çözücü çekirdeği:** Rust (hızlı, bellek güvenli, Tauri ile doğal); her çözücü ayrı modül + birim testleri
 - **Doğrulama:** Her çözücü için referans veri seti (XFOIL, UIUC tünel verisi, analitik çözümler) ve otomatik karşılaştırma testleri. Hata payı raporlanır.
 
+## Boyut bütçesi (hedef: yükleyici < 10 MB)
+- Tauri, Windows'taki hazır WebView2'yi kullanır; tarayıcı motoru pakete girmez (Electron ~150 MB'a karşı birkaç MB)
+- Rust derleme profili: `opt-level="z"`, `lto=true`, `codegen-units=1`, `strip=true`, `panic="abort"`
+- Grafik: Plotly (~3,5 MB) yerine **uPlot** (~50 KB); 3D: Three.js yalnızca kullanılan parçalar (tree-shaking)
+- Veritabanları (profil, pervane, motor) pakete gömülmez: ilk kullanımda isteğe bağlı indirilir, sıkıştırılmış saklanır
+- UPX gibi sıkıştırıcılar kullanılmaz (antivirüs yanlış alarmı riski)
+- Her CI derlemesinde boyut ölçülür; bütçe aşılırsa derleme uyarı verir
+
 ## Aşamalar
 
 ### Faz 0: Altyapı
