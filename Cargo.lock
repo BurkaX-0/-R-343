@@ -1074,10 +1074,20 @@ dependencies = [
 name = "gr-343"
 version = "0.1.0"
 dependencies = [
- "gr-core",
+ "gr-api",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
+]
+
+[[package]]
+name = "gr-api"
+version = "0.1.0"
+dependencies = [
+ "gr-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,41 @@
+// Hesap çekirdeğine tek giriş noktası.
+// Masaüstünde Tauri `call` komutu; tarayıcıda geliştirme sunucusu (/api).
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: unknown;
+  }
+}
+
+export async function call<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
+  if (window.__TAURI_INTERNALS__) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<T>("call", { cmd, args });
+  }
+  const res = await fetch(`/api/${cmd}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(args),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error ?? res.statusText);
+  return body as T;
+}
+
+export interface AirfoilData {
+  name: string;
+  x: number[];
+  y: number[];
+  maxThickness: number;
+  maxThicknessX: number;
+  maxCamber: number;
+  maxCamberX: number;
+  teGap: number;
+}
+
+export interface InviscidResult {
+  alpha: number;
+  cl: number;
+  cm: number;
+  cp: number[];
+}

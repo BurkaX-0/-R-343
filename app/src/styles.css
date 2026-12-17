@@ -141,3 +141,58 @@ button { font: inherit; color: inherit; }
   border: 1px solid var(--rule); border-radius: 2px; padding: 4px 8px;
 }
 .settings button { cursor: pointer; }
+
+/* ---- Modül gövdesi ---- */
+.module-body { display: grid; grid-template-columns: 148px 1fr; min-height: 0; }
+.tabs { display: flex; flex-direction: column; border-right: 1px solid var(--rule); background: var(--sheet); }
+.tabs button {
+  display: grid; text-align: left; background: transparent; border: 0;
+  border-left: 3px solid transparent; padding: 9px 12px; cursor: pointer;
+}
+.tabs button[aria-current="page"] { border-left-color: var(--test); background: #fff; font-weight: 600; }
+.tabs button:disabled { color: var(--ink-2); cursor: default; }
+.tabs small { font-size: var(--t-1); color: var(--ink-2); font-weight: 400; }
+.module main.placeholder { padding: 32px; color: var(--ink-2); }
+.module { min-height: 0; }
+
+.workspace { display: grid; grid-template-columns: 300px 1fr; min-height: 0; overflow: hidden; }
+.inputs { overflow: auto; border-right: 1px solid var(--rule); padding: 4px 16px 24px; }
+.inputs section { padding: 14px 0; border-bottom: 1px solid var(--rule); }
+.inputs section:last-of-type { border-bottom: 0; }
+.inputs h3 { font-size: var(--t0); margin: 0 0 10px; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; margin-bottom: 10px; }
+.field span { color: var(--ink-2); font-size: var(--t-1); }
+.field input, .field select {
+  width: 100%; min-width: 0;
+  font: inherit; color: var(--ink); background: #fff;
+  border: 1px solid var(--rule); border-radius: 2px; padding: 4px 7px;
+}
+.field input:hover, .field select:hover { border-color: var(--ink-2); }
+.check { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.check input { accent-color: var(--test); }
+
+.seg { display: grid; grid-template-columns: 1fr 1.6fr; border: 1px solid var(--rule); border-radius: 2px; margin-bottom: 12px; }
+.seg > * { background: #fff; border: 0; padding: 5px 8px; text-align: center; cursor: pointer; font-size: var(--t-1); }
+.seg > :first-child { border-right: 1px solid var(--rule); }
+.seg [aria-checked="true"] { background: var(--ink); color: var(--sheet); }
+.filebtn { position: relative; }
+.filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+.readout { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 12px; }
+.readout dt { color: var(--ink-2); }
+.readout dd { margin: 0; text-align: right; }
+.readout small { color: var(--ink-2); }
+.readout.big dd { font-size: var(--t2); font-weight: 600; }
+.readout.big dt { align-self: center; }
+.plain { font: inherit; background: #fff; border: 1px solid var(--rule); border-radius: 2px; padding: 4px 10px; cursor: pointer; }
+.plain:hover { border-color: var(--ink-2); }
+.note { color: var(--ink-2); font-size: var(--t-1); margin: 0; }
+.error { color: var(--test); }
+
+.plots { overflow: auto; padding: 16px 20px; display: grid; align-content: start; gap: 12px; background: var(--sheet); }
+.plot svg { display: block; font-family: var(--font); }
+.plot .grid line { stroke: var(--rule); stroke-width: 0.6; }
+.plot .grid line.zero { stroke: var(--ink-2); stroke-width: 0.8; }
+.plot .plot-frame { fill: none; stroke: var(--ink-2); stroke-width: 0.8; }
+.plot .ticks text, .plot .legend text { fill: var(--ink-2); font-size: 11px; }
+.plot .axis-label { fill: var(--ink); font-size: 12px; }
