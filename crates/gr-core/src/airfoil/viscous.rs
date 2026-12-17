@@ -658,7 +658,7 @@ pub fn solve_viscous_from(
             let xs: Vec<f64> = side.iter().map(|&i| xi[i]).collect();
             let us: Vec<f64> = side.iter().map(|&i| ue0[i].abs().max(1e-4)).collect();
             let t0 = (0.075 * nu * xs[0] / us[0]).sqrt();
-            let r = crate::bl::march::march(&xs, &us, crate::bl::march::Start::Laminar { theta: t0, hk: 2.216, n: 0.0 }, &p, 1.0);
+            let r = crate::bl::march::march(&xs, &us, crate::bl::march::Start::Laminar { theta: t0, hk: 2.216, n: 0.0 }, &p, 0.002);
             for (q, &i) in side.iter().enumerate() {
                 if let Some(st) = r.stations.get(q) {
                     th[i] = st.theta;
@@ -674,6 +674,13 @@ pub fn solve_viscous_from(
                     zz[i] = 0.03;
                     regime[i] = Regime::Turbulent;
                 }
+            }
+            // Ayrılma bölgesinde doğrudan yürütme H'yi aşırı büyütür; başlangıç
+            // tahmininde H'yi sınırla (XFOIL ters mod yürütmesinin karşılığı):
+            // firar kenarında sahte kaynak şiddeti / hız sıçraması oluşmasın
+            for (q, &i) in side.iter().enumerate() {
+                let hcap = if regime[i] == Regime::Laminar { 3.5 } else { 2.0 };
+                mm[i] = mm[i].min(hcap * th[i] * us[q]);
             }
             // firar kenarında türbülanslı olmalı
             let last = *side.last().unwrap();
@@ -1045,7 +1052,18 @@ pub fn solve_viscous_from(
                 }
             }
         }
-        if dmax * rlx < 1e-5 {
+        if std::env::var("GR_DEBUG2").is_ok() && it + 1 == opts.max_iter {
+            let mut idx: Vec<usize> = (0..nv).collect();
+            idx.sort_by(|&a, &b| res[b].abs().total_cmp(&res[a].abs()));
+            for &q in idx.iter().take(6) {
+                let i = q / 3;
+                eprintln!("  artık {:+.3e} düğüm {i} bileşen {} reg={:?} x={:.4} ue={:+.4} θ={:.3e} H={:.3} z={:.3e} rank={}", res[q], q % 3, regime[i], xc[i], ue[i], th[i], mm[i] / ue[i].abs().max(1e-9) / th[i], zz[i], prob.rank[i]);
+            }
+        }
+        // Yakınsama: sönümlenmemiş Newton adımı küçük VE artıklar küçük.
+        // (Sönümlenmiş adıma bakmak, rlx çok küçükken sahte yakınsama verir.)
+        let rmax = res.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        if dmax < 1e-4 && rmax < 1e-6 {
             converged = true;
             break;
         }
