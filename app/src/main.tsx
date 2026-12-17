@@ -2,28 +2,15 @@ import { render } from "preact";
 import { useState } from "preact/hooks";
 import "./styles.css";
 import { FixedWing, Multirotor, Vtol } from "./drawings";
+import { Lang, STRINGS, Strings, loadLang, saveLang } from "./i18n";
 
 type Vehicle = "fixed" | "multirotor" | "vtol";
 
-const VEHICLES: { id: Vehicle; name: string; desc: string; Drawing: () => preact.JSX.Element }[] = [
-  {
-    id: "fixed",
-    name: "Sabit kanat",
-    desc: "Profil, kanat ve uçak analizi; stabilite ve itki ile uçuş performansı.",
-    Drawing: FixedWing,
-  },
-  {
-    id: "multirotor",
-    name: "Multirotor",
-    desc: "Motor, pervane ve batarya eşleştirme; uçuş süresi ve itki/ağırlık.",
-    Drawing: Multirotor,
-  },
-  {
-    id: "vtol",
-    name: "VTOL",
-    desc: "Dikey kalkış, geçiş ve seyir; görev boyunca enerji bütçesi.",
-    Drawing: Vtol,
-  },
+type Key = keyof Strings;
+const VEHICLES: { id: Vehicle; name: Key; desc: Key; Drawing: () => preact.JSX.Element }[] = [
+  { id: "fixed", name: "fixedName", desc: "fixedDesc", Drawing: FixedWing },
+  { id: "multirotor", name: "multiName", desc: "multiDesc", Drawing: Multirotor },
+  { id: "vtol", name: "vtolName", desc: "vtolDesc", Drawing: Vtol },
 ];
 
 // Logo: Γ (sirkülasyon) çizilir, çünkü arayüz fontunda Yunan harfi yok.
@@ -38,58 +25,86 @@ function Logo() {
   );
 }
 
-function Start({ onOpen }: { onOpen: (v: Vehicle) => void }) {
+function Start({ t, onOpen }: { t: Strings; onOpen: (v: Vehicle) => void }) {
   return (
     <div class="start">
       <div class="brand">
         <Logo />
-        <p>Kanat, pervane ve itki sistemi analizi.</p>
+        <p>{t.tagline}</p>
       </div>
 
-      <h2>Ne tasarlıyorsun?</h2>
+      <h2>{t.whatDesigning}</h2>
       <div class="vehicles">
         {VEHICLES.map(({ id, name, desc, Drawing }) => (
           <button class="vehicle" key={id} onClick={() => onOpen(id)}>
             <Drawing />
-            <strong>{name}</strong>
-            <span>{desc}</span>
+            <strong>{t[name]}</strong>
+            <span>{t[desc]}</span>
           </button>
         ))}
       </div>
 
       <section class="recent">
-        <h2>Son projeler</h2>
-        <p>Henüz kayıtlı proje yok. Bir araç tipi seçerek yeni proje başlat.</p>
+        <h2>{t.recent}</h2>
+        <p>{t.recentEmpty}</p>
       </section>
     </div>
   );
 }
 
-function ModuleShell({ vehicle, onBack }: { vehicle: Vehicle; onBack: () => void }) {
+function ModuleShell({ t, vehicle, onBack }: { t: Strings; vehicle: Vehicle; onBack: () => void }) {
   const v = VEHICLES.find((x) => x.id === vehicle)!;
   return (
     <div class="module">
       <header>
-        <button onClick={onBack}>Giriş ekranı</button>
-        <strong>{v.name}</strong>
+        <button onClick={onBack}>{t.backToStart}</button>
+        <strong>{t[v.name]}</strong>
       </header>
-      <main>Bu modül yapım aşamasında. Profil analizi Faz 2'de eklenecek.</main>
+      <main>{t.underConstruction}</main>
+    </div>
+  );
+}
+
+function Settings({ t, lang, setLang, onClose }: { t: Strings; lang: Lang; setLang: (l: Lang) => void; onClose: () => void }) {
+  return (
+    <div class="settings" role="dialog" aria-label={t.settings}>
+      <h2>{t.settings}</h2>
+      <label>
+        {t.language}
+        <select value={lang} onChange={(e) => setLang((e.currentTarget as HTMLSelectElement).value as Lang)}>
+          <option value="en">English</option>
+          <option value="tr">Türkçe</option>
+        </select>
+      </label>
+      <button onClick={onClose}>{t.close}</button>
     </div>
   );
 }
 
 function App() {
   const [vehicle, setVehicle] = useState<Vehicle | null>(null);
+  const [lang, setLangState] = useState<Lang>(loadLang);
+  const [showSettings, setShowSettings] = useState(false);
+  const t = STRINGS[lang];
+  const setLang = (l: Lang) => {
+    setLangState(l);
+    saveLang(l);
+    document.documentElement.lang = l;
+  };
   return (
     <div class="frame">
-      {vehicle ? <ModuleShell vehicle={vehicle} onBack={() => setVehicle(null)} /> : <Start onOpen={setVehicle} />}
+      {vehicle ? <ModuleShell t={t} vehicle={vehicle} onBack={() => setVehicle(null)} /> : <Start t={t} onOpen={setVehicle} />}
+      {showSettings && <Settings t={t} lang={lang} setLang={setLang} onClose={() => setShowSettings(false)} />}
       <footer class="status">
-        <span>Birimler: SI</span>
-        <span>Atmosfer: ISA, deniz seviyesi</span>
+        <span>{t.units}</span>
+        <span>{t.atmosphere}</span>
+        <button class="status-btn" onClick={() => setShowSettings((s) => !s)}>{t.settings}</button>
         <span>ΓR-343 0.1.0</span>
       </footer>
     </div>
   );
 }
+
+document.documentElement.lang = loadLang();
 
 render(<App />, document.getElementById("app")!);
