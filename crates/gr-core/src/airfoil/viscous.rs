@@ -161,14 +161,31 @@ fn closure(s: &St, reg: Regime, nu: f64, cffac: f64) -> Closure {
     }
 }
 
-/// İki istasyon arası momentum + şekil denklemleri (log biçimi, yamuk)
-fn mom_shape(a: &St, b: &St, ca: &Closure, cb: &Closure) -> (f64, f64) {
+/// Akış yönünde ağırlık (Drela): Hk iki istasyon arasında hızlı değişirse
+/// yamuk kuralından (0.5) geri Euler'e (1.0) kayar; durma noktası
+/// civarında tek-çift salınımı önler.
+fn upw(ca: &Closure, cb: &Closure, wake: bool) -> f64 {
+    let hl = ((cb.hk - 1.0) / (ca.hk - 1.0)).abs().max(1e-12).ln();
+    let hdcon = if wake { 1.0 } else { 5.0 } / (cb.hk * cb.hk);
+    1.0 - 0.5 * (-(hl * hl).min(15.0) * hdcon).exp()
+}
+
+/// İki istasyon arası momentum + şekil denklemleri (log biçimi).
+/// `w`: b istasyonunun ağırlığı (0.5 yamuk, 1 geri Euler)
+fn mom_shape_w(a: &St, b: &St, ca: &Closure, cb: &Closure, w: f64) -> (f64, f64) {
     let dx = b.xi - a.xi;
     let ul = (b.ue.abs().max(1e-6) / a.ue.abs().max(1e-6)).ln();
-    let ha = 0.5 * (ca.h + cb.h);
-    let r1 = (b.th / a.th).ln() + (ha + 2.0) * ul - dx * 0.25 * (ca.cf / a.th + cb.cf / b.th);
-    let r2 = (cb.hs / ca.hs).ln() + (1.0 - ha) * ul - dx * 0.5 * ((ca.di - 0.5 * ca.cf) / a.th + (cb.di - 0.5 * cb.cf) / b.th);
+    let av = |p: f64, q: f64| (1.0 - w) * p + w * q;
+    let ha = av(ca.h, cb.h);
+    let cfx = av(ca.cf / a.th, cb.cf / b.th);
+    let dix = av(ca.di / a.th, cb.di / b.th);
+    let r1 = (b.th / a.th).ln() + (ha + 2.0) * ul - dx * 0.5 * cfx;
+    let r2 = (cb.hs / ca.hs).ln() + (1.0 - ha) * ul - dx * (dix - 0.5 * cfx);
     (r1, r2)
+}
+
+fn mom_shape(a: &St, b: &St, ca: &Closure, cb: &Closure, wake: bool) -> (f64, f64) {
+    mom_shape_w(a, b, ca, cb, upw(ca, cb, wake))
 }
 
 /// Gecikme denklemi (türbülanslı/iz), √Cτ için
@@ -176,11 +193,12 @@ fn lag(a: &St, b: &St, ca: &Closure, cb: &Closure, sa: f64, sb: f64, wake: bool)
     let dx = b.xi - a.xi;
     let ul = (b.ue.abs().max(1e-6) / a.ue.abs().max(1e-6)).ln();
     let ald = if wake { DLCON } else { 1.0 };
+    let w = upw(ca, cb, wake);
     let de = 0.5 * (ca.de + cb.de);
     let usa = 0.5 * (ca.us + cb.us);
     let scc = SCCON * 1.333 / (1.0 + usa);
-    let cqa = 0.5 * (ca.cq + cb.cq);
-    let s = 0.5 * (sa + sb);
+    let cqa = (1.0 - w) * ca.cq + w * cb.cq;
+    let s = (1.0 - w) * sa + w * sb;
     let uqa = 0.5 * (ca.uq + cb.uq);
     scc * (cqa - s * ald) * dx - 2.0 * de * (sb.max(1e-7) / sa.max(1e-7)).ln() + 2.0 * de * (uqa * dx - ul)
 }
@@ -193,6 +211,9 @@ fn interp_st(a: &St, b: &St, f: f64) -> St {
     let dstar = da + f * (db - da);
     St { th: a.th + f * (b.th - a.th), m: dstar * ue, z: 0.0, ue, xi: a.xi + f * (b.xi - a.xi), x: a.x + f * (b.x - a.x) }
 }
+
+/// Durma noktasından sonra geri Euler kullanılan aralık sayısı
+const NEAR_STAG_BACKWARD: usize = 6;
 
 /// Durma noktası paneli histerezisi: yalnızca durma noktası ortak düğüme
 /// panel boyunun %1'inden yakınsa (simetrik profil, α = 0'da düğüm üstü)
@@ -222,6 +243,8 @@ struct Problem {
     blocks: Vec<Block>,
     /// zorlanmış geçiş x/c, düğüm bazında (üst/alt)
     xforce: Vec<f64>,
+    /// düğümün kendi yüzeyindeki sırası (durma noktasından itibaren)
+    rank: Vec<usize>,
     gap: f64,
 }
 
@@ -274,7 +297,7 @@ impl Problem {
                     let t = interp_st(a, b, f);
                     let cal = closure(a, Regime::Laminar, nu, cf);
                     let ctl = closure(&t, Regime::Laminar, nu, cf);
-                    let (r1a, r2a) = mom_shape(a, &t, &cal, &ctl);
+                    let (r1a, r2a) = mom_shape(a, &t, &cal, &ctl, false);
                     // türbülanslı başlangıç √Cτ: Drela, CTR·Cτ_EQ½
                     let mut tt = t;
                     let ct0 = closure(&St { z: 0.01, ..t }, Regime::Turbulent, nu, cf);
@@ -282,13 +305,19 @@ impl Problem {
                     tt.z = CTRCON * (-CTRCEX / (hk_t - 1.0)).exp() * ct0.cq;
                     let ctt = closure(&tt, Regime::Turbulent, nu, cf);
                     let cb = closure(b, Regime::Turbulent, nu, cf);
-                    let (r1b, r2b) = mom_shape(&tt, b, &ctt, &cb);
+                    let (r1b, r2b) = mom_shape(&tt, b, &ctt, &cb, false);
                     let r3 = lag(&tt, b, &ctt, &cb, tt.z, b.z, false);
                     [r1a + r1b, r2a + r2b, r3]
                 } else {
                     let ca = closure(a, ra, nu, cf);
                     let cb = closure(b, rb, nu, cf);
-                    let (r1, r2) = mom_shape(a, b, &ca, &cb);
+                    // Durma noktası yakınında şekil denklemi katıdır: ilk
+                    // aralıklarda geri Euler (L-kararlı) salınımı söndürür
+                    let (r1, r2) = if self.rank[ib] <= NEAR_STAG_BACKWARD {
+                        mom_shape_w(a, b, &ca, &cb, 1.0)
+                    } else {
+                        mom_shape(a, b, &ca, &cb, rb == Regime::Wake)
+                    };
                     let r3 = match rb {
                         Regime::Laminar => b.z - a.z - (b.xi - a.xi) * 0.5 * (ca.ax + cb.ax),
                         Regime::Turbulent => lag(a, b, &ca, &cb, a.z, b.z, false),
@@ -681,6 +710,7 @@ pub fn solve_viscous_from(
         xc: xc.clone(),
         blocks: vec![],
         xforce: (0..nn).map(|i| if i <= k { opts.xtr_upper } else { opts.xtr_lower }).collect(),
+        rank: vec![usize::MAX; nn],
         gap,
     };
 
@@ -792,6 +822,11 @@ pub fn solve_viscous_from(
         // %30'undan az) zincir ikinci düğümden başlar; ilk düğüm kendi
         // benzerlik koşuluyla ayrık çözülür (ue ≈ 0 civarında işaret
         // değişiminin denklemi pürüzlü yapmasını önler).
+        for side in &sides {
+            for (q, &i) in side.iter().enumerate() {
+                prob.rank[i] = q;
+            }
+        }
         let mut blocks = vec![];
         for (sidx, side) in sides.iter().enumerate() {
             let near = near_flag[sidx];

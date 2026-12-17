@@ -261,8 +261,8 @@ impl Lu {
     pub(crate) fn factor(mut a: Vec<f64>, n: usize) -> Option<Lu> {
         let mut piv: Vec<usize> = (0..n).collect();
         for k in 0..n {
-            let p = (k..n).max_by(|&i, &j| a[i * n + k].abs().partial_cmp(&a[j * n + k].abs()).unwrap())?;
-            if a[p * n + k].abs() < 1e-14 {
+            let p = (k..n).max_by(|&i, &j| a[i * n + k].abs().total_cmp(&a[j * n + k].abs()))?;
+            if !(a[p * n + k].abs() >= 1e-14) {
                 return None;
             }
             if p != k {
