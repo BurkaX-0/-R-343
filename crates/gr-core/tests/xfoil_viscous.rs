@@ -51,3 +51,26 @@ fn viscous_polars_match_xfoil() {
         }
     }
 }
+
+/// Sürtünme sürüklemesi: XFOIL'in sınır tabakası dökümünden (DUMP, NACA 0012,
+/// α = 0, Re 1e6) iki yüzeyde ∫ Cf·ue² dx = 0.00427. Not: XFOIL polarındaki
+/// "CDp" sütunu yüzey basıncının doğrudan integralidir; CD − CDF değildir.
+#[test]
+fn friction_drag_matches_xfoil_dump() {
+    let rows: Vec<Vec<f64>> = std::fs::read_to_string(format!("{DATA}/dump_n0012_a0.txt"))
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split_whitespace().filter_map(|t| t.parse().ok()).collect::<Vec<f64>>())
+        .filter(|v| v.len() >= 8 && v[1] <= 1.0000001)
+        .collect();
+    let ile = (0..rows.len()).min_by(|&a, &b| rows[a][1].partial_cmp(&rows[b][1]).unwrap()).unwrap();
+    let integ = |seg: &[Vec<f64>]| seg.windows(2).map(|w| 0.5 * (w[0][6] + w[1][6]) * (w[1][1] - w[0][1]).abs()).sum::<f64>();
+    let xf = integ(&rows[..=ile]) + integ(&rows[ile..]);
+    let foil = parse_dat(&std::fs::read_to_string(format!("{DATA}/n0012.dat")).unwrap()).unwrap();
+    let mut o = ViscousOptions::new(1e6);
+    o.cffac = 1.0;
+    let r = gr_core::airfoil::viscous::solve_viscous(&foil, 0.0, &o).unwrap();
+    println!("Cdf ΓR {:.5}  XFOIL döküm {:.5}", r.cdf, xf);
+    assert!((r.cdf - xf).abs() / xf < 0.01);
+}
