@@ -1,9 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 /// Tek giriş noktası: tüm hesap komutları gr-api üzerinden.
+/// Ağır hesaplar (viskoz polar) arayüzü dondurmasın diye ayrı iş parçacığında.
 #[tauri::command]
-fn call(cmd: String, args: serde_json::Value) -> Result<serde_json::Value, String> {
-    gr_api::dispatch(&cmd, args)
+async fn call(cmd: String, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || gr_api::dispatch(&cmd, args))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn main() {

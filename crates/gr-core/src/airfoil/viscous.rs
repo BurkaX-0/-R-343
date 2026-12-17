@@ -194,6 +194,10 @@ fn interp_st(a: &St, b: &St, f: f64) -> St {
     St { th: a.th + f * (b.th - a.th), m: dstar * ue, z: 0.0, ue, xi: a.xi + f * (b.xi - a.xi), x: a.x + f * (b.x - a.x) }
 }
 
+/// Durma noktası paneli histerezisi: yalnızca durma noktası ortak düğüme
+/// panel boyunun %1'inden yakınsa (simetrik profil, α = 0'da düğüm üstü)
+const STAG_HYSTERESIS: bool = true;
+
 #[derive(Clone, Copy)]
 enum Block {
     /// Durma noktasından sonraki ilk istasyon
@@ -321,6 +325,11 @@ pub fn solve_viscous(airfoil: &Airfoil, alpha_deg: f64, opts: &ViscousOptions) -
     solve_viscous_from(airfoil, alpha_deg, opts, None)
 }
 
+/// Tek açı, yakınsamazsa sürekli başlatma stratejileriyle
+pub fn solve_viscous_robust(airfoil: &Airfoil, alpha_deg: f64, opts: &ViscousOptions) -> Result<ViscousResult, ViscousError> {
+    solve_polar(airfoil, &[alpha_deg], opts).pop().unwrap()
+}
+
 /// Polar taraması: α = 0'a en yakın açıdan başlayıp iki yöne ilerler; her
 /// açı bir öncekinin yakınsamış çözümünden başlar (XFOIL ASEQ gibi).
 /// Yakınsamayan noktalar da döner (`converged = false`).
@@ -339,6 +348,39 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
         let cold = solve_viscous_from(airfoil, alpha, opts, None);
         if matches!(&cold, Ok(r) if r.converged) {
             return cold;
+        }
+        // Sürekli başlatma: kolay bir açıdan hedefe ≤1° adımlarla yürü
+        if warm.is_none() {
+            for a0 in [0.0_f64, 2.0, -2.0, 4.0] {
+                if (a0 - alpha).abs() < 1e-9 {
+                    continue;
+                }
+                let Ok(r0) = solve_viscous_from(airfoil, a0, opts, None) else { continue };
+                if !r0.converged {
+                    continue;
+                }
+                let n = ((alpha - a0).abs().ceil() as usize).max(1);
+                let mut st = r0.state;
+                let mut ok = true;
+                for k in 1..=n {
+                    let a = a0 + (alpha - a0) * k as f64 / n as f64;
+                    match solve_viscous_from(airfoil, a, opts, Some(&st)) {
+                        Ok(r) if r.converged => {
+                            if k == n {
+                                return Ok(r);
+                            }
+                            st = r.state;
+                        }
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    break;
+                }
+            }
         }
         if let Some((a0, st0)) = warm {
             let mut a_ok = *a0;
@@ -651,12 +693,10 @@ pub fn solve_viscous_from(
         // Durma noktası ve istasyon düzeni
         let g = gamma_of(&mm, k);
         let (mut k_new, mut s_new) = find_stag(&g);
-        // Histerezis: durma noktası komşu panele, ortak düğüme çok yakın
-        // geçtiyse (panel boyunun %20'si) eski panelde kal; düğüm üzerinde
-        // salınımı önler (ör. simetrik profil, α = 0)
-        if it > 0 && k_new.abs_diff(k) == 1 {
+        // Histerezis (bkz. STAG_HYSTERESIS): düğüm üzerinde salınımı önler
+        if STAG_HYSTERESIS && it > 0 && k_new.abs_diff(k) == 1 {
             let shared = if k_new > k { sarc[k + 1] } else { sarc[k] };
-            if (s_new - shared).abs() < 0.2 * asm.len[k] {
+            if (s_new - shared).abs() < 0.01 * asm.len[k] {
                 k_new = k;
                 s_new = s_new.clamp(sarc[k] + 1e-3 * asm.len[k], sarc[k + 1] - 1e-3 * asm.len[k]);
             }

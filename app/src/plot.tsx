@@ -10,6 +10,10 @@ export interface Series {
   width?: number;
   dash?: string;
   label?: string;
+  /** Noktaları daire işaretleyiciyle göster */
+  markers?: boolean;
+  /** Çizgi çizme (yalnızca işaretleyici) */
+  noLine?: boolean;
 }
 
 interface Props {
@@ -66,7 +70,7 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
     return () => ro.disconnect();
   }, []);
 
-  const m = { l: 52, r: 14, t: 10, b: 38 };
+  const m = { l: 52, r: 14, t: 20, b: 38 };
   const pw = width - m.l - m.r;
   const ph = height - m.t - m.b;
   let [x0, x1] = xDomain ?? extent(series, "x");
@@ -122,15 +126,27 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
         </clipPath>
         <g clip-path={`url(#${clipId})`}>
           {series.map((s, i) => (
-            <polyline
-              key={i}
-              fill="none"
-              stroke={s.color ?? "var(--data)"}
-              stroke-width={s.width ?? 1.5}
-              stroke-dasharray={s.dash}
-              stroke-linejoin="round"
-              points={s.x.map((v, k) => `${X(v).toFixed(1)},${Y(s.y[k]).toFixed(1)}`).join(" ")}
-            />
+            <g key={i}>
+              {!s.noLine && (
+                <polyline
+                  fill="none"
+                  stroke={s.color ?? "var(--data)"}
+                  stroke-width={s.width ?? 1.5}
+                  stroke-dasharray={s.dash}
+                  stroke-linejoin="round"
+                  points={s.x
+                    .map((v, k) => (Number.isFinite(v) && Number.isFinite(s.y[k]) ? `${X(v).toFixed(1)},${Y(s.y[k]).toFixed(1)}` : ""))
+                    .filter(Boolean)
+                    .join(" ")}
+                />
+              )}
+              {s.markers &&
+                s.x.map((v, k) =>
+                  Number.isFinite(v) && Number.isFinite(s.y[k]) ? (
+                    <circle key={k} cx={X(v)} cy={Y(s.y[k])} r={2.6} fill="#fff" stroke={s.color ?? "var(--data)"} stroke-width={1.3} />
+                  ) : null,
+                )}
+            </g>
           ))}
         </g>
         {xLabel && (
@@ -139,7 +155,7 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
           </text>
         )}
         {yLabel && (
-          <text class="axis-label" x={4} y={m.t + 10}>
+          <text class="axis-label" x={4} y={12}>
             {yLabel}
           </text>
         )}

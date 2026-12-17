@@ -39,3 +39,33 @@ export interface InviscidResult {
   cm: number;
   cp: number[];
 }
+
+export interface SurfaceData {
+  x: number[];
+  ue: number[];
+  theta: number[];
+  dstar: number[];
+  cf: number[];
+  hk: number[];
+}
+
+export interface PolarPoint {
+  alpha: number;
+  cl: number;
+  cd: number;
+  cdf: number;
+  cdp: number;
+  cm: number;
+  xtrUpper: number;
+  xtrLower: number;
+  converged: boolean;
+  iterations: number;
+}
+
+export interface ViscousResult extends PolarPoint {
+  cp: number[];
+  cpInviscid: number[];
+  upper: SurfaceData;
+  lower: SurfaceData;
+  wake: SurfaceData;
+}

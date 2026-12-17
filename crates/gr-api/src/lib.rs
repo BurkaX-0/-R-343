@@ -5,8 +5,10 @@ use gr_core::airfoil::{
     io::{parse_dat, to_selig},
     naca::{naca_with, ThicknessMode},
     panel::PanelSolver,
+    viscous::{solve_polar, solve_viscous_robust, SurfaceData, ViscousOptions, ViscousResult},
     Airfoil,
 };
+use gr_core::bl::closure::{CFFAC_CALIBRATED, CFFAC_XFOIL};
 use gr_core::atmosphere::isa_with_offset;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -85,6 +87,64 @@ struct ExportArgs {
     y: Vec<f64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ViscArgs {
+    x: Vec<f64>,
+    y: Vec<f64>,
+    re: f64,
+    #[serde(default = "default_ncrit")]
+    ncrit: f64,
+    #[serde(default = "one")]
+    xtr_upper: f64,
+    #[serde(default = "one")]
+    xtr_lower: f64,
+    #[serde(default)]
+    xfoil_mode: bool,
+    #[serde(default)]
+    alpha: f64,
+    #[serde(default)]
+    alphas: Vec<f64>,
+}
+
+fn default_ncrit() -> f64 {
+    9.0
+}
+fn one() -> f64 {
+    1.0
+}
+
+impl ViscArgs {
+    fn opts(&self) -> Result<ViscousOptions, String> {
+        if !(self.re.is_finite() && (1e3..=1e9).contains(&self.re)) {
+            return Err(format!("Reynolds number out of range (1e3–1e9): {}", self.re));
+        }
+        let mut o = ViscousOptions::new(self.re);
+        o.ncrit = self.ncrit.clamp(0.5, 20.0);
+        o.xtr_upper = self.xtr_upper.clamp(0.0, 1.0);
+        o.xtr_lower = self.xtr_lower.clamp(0.0, 1.0);
+        o.cffac = if self.xfoil_mode { CFFAC_XFOIL } else { CFFAC_CALIBRATED };
+        Ok(o)
+    }
+    fn foil(&self) -> Result<Airfoil, String> {
+        if self.x.len() > MAX_PANELS + 1 {
+            return Err("too many points".into());
+        }
+        Airfoil::new("", self.x.clone(), self.y.clone()).map_err(|e| e.to_string())
+    }
+}
+
+fn surf_json(s: &SurfaceData) -> Value {
+    json!({ "x": s.x, "ue": s.ue, "theta": s.theta, "dstar": s.dstar, "cf": s.cf, "hk": s.hk })
+}
+
+fn point_json(r: &ViscousResult) -> Value {
+    json!({
+        "alpha": r.alpha_deg, "cl": r.cl, "cd": r.cd, "cdf": r.cdf, "cdp": r.cdp, "cm": r.cm,
+        "xtrUpper": r.xtr_upper, "xtrLower": r.xtr_lower, "converged": r.converged, "iterations": r.iterations,
+    })
+}
+
 fn default_panels() -> usize {
     160
 }
@@ -138,6 +198,34 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 .collect();
             Ok(json!(out))
         }
+        "viscous" => {
+            let a: ViscArgs = args(input)?;
+            let foil = a.foil()?;
+            let o = a.opts()?;
+            let r = solve_viscous_robust(&foil, a.alpha, &o).map_err(|e| format!("{e:?}"))?;
+            let inv = PanelSolver::new(&foil).map_err(|_| "singular panel system".to_string())?.solve(a.alpha);
+            let mut v = point_json(&r);
+            v["cp"] = json!(r.cp);
+            v["cpInviscid"] = json!(inv.cp);
+            v["upper"] = surf_json(&r.upper);
+            v["lower"] = surf_json(&r.lower);
+            v["wake"] = surf_json(&r.wake);
+            Ok(v)
+        }
+        "polar" => {
+            let a: ViscArgs = args(input)?;
+            if a.alphas.is_empty() || a.alphas.len() > 200 {
+                return Err("1–200 angles required".into());
+            }
+            let foil = a.foil()?;
+            let o = a.opts()?;
+            let pts: Vec<Value> = solve_polar(&foil, &a.alphas, &o)
+                .iter()
+                .filter_map(|r| r.as_ref().ok())
+                .map(point_json)
+                .collect();
+            Ok(json!(pts))
+        }
         "atmosphere" => {
             let a: AtmoArgs = args(input)?;
             let s = isa_with_offset(a.altitude_m, a.delta_t).map_err(|_| format!("altitude out of range: {} m", a.altitude_m))?;
@@ -166,6 +254,18 @@ mod tests {
         // Çift düğüm sayısında üst/alt panel sayısı bir farklı: simetri ~1e-5 düzeyinde
         assert!(r[0]["cl"].as_f64().unwrap().abs() < 1e-4);
         assert!((r[1]["cl"].as_f64().unwrap() - 0.483).abs() < 0.005);
+    }
+
+    #[test]
+    fn viscous_and_polar() {
+        let f = dispatch("naca", json!({"designation": "2412", "panels": 160})).unwrap();
+        let v = dispatch("viscous", json!({"x": f["x"], "y": f["y"], "re": 1e6, "alpha": 4.0, "xfoilMode": true})).unwrap();
+        assert!(v["converged"].as_bool().unwrap());
+        let cd = v["cd"].as_f64().unwrap();
+        assert!(cd > 0.006 && cd < 0.008, "{cd}");
+        let p = dispatch("polar", json!({"x": f["x"], "y": f["y"], "re": 1e6, "alphas": [0.0, 2.0, 4.0]})).unwrap();
+        assert_eq!(p.as_array().unwrap().len(), 3);
+        assert!(dispatch("viscous", json!({"x": f["x"], "y": f["y"], "re": 1.0})).is_err());
     }
 
     #[test]
