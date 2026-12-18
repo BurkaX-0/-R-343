@@ -467,7 +467,8 @@ pub fn solve_viscous_from(
     // Viskoz olmayan γ
     let mut b: Vec<f64> = (0..n).map(|i| -(ca * asm.nx[i] + sa * asm.ny[i])).collect();
     b.push(0.0);
-    let g_inv = asm.lu.solve(b);
+    b.extend(asm.te_rhs(ca, sa));
+    let g_inv = asm.solve(b);
 
     // ---- İz geometrisi: firar kenarından akım çizgisi takibi ----
     let nw = (n / 8 + 2).max(10);
@@ -540,7 +541,12 @@ pub fn solve_viscous_from(
             })
             .collect();
         col.push(0.0);
-        let g = asm.lu.solve(col);
+        if asm.te_rhs(0.0, 0.0).is_some() {
+            let (px, py, _, _) = asm.te_point();
+            let (vx, vy) = source_velocity(x1, y1, x2, y2, px, py, false);
+            col.extend(asm.te_rhs(vx, vy));
+        }
+        let g = asm.solve(col);
         for k in 0..np {
             gmat[k * ns + j] = g[k];
         }

@@ -44,10 +44,10 @@ fn viscous_polars_match_xfoil() {
             );
             // Sivri TE: düşük α'da firar kenarı laminer ayrılması XFOIL'de daha güçlü
             // (açık konu, bkz. ROADMAP); diğerleri 0.012
-            let tol_cl = if f.starts_with('s') { 0.04 } else { 0.012 };
+            let tol_cl = if f.starts_with('s') { 0.02 } else { 0.012 };
             assert!(dcl < tol_cl, "NACA {f} α={}: Cl {} / {}", x[0], r.cl, x[1]);
             // Sivri TE vakası: Cd için de %4 (aynı açık konu); diğerleri %2.5
-            let tol_cd = if f.starts_with('s') { 0.04 } else { 0.025 };
+            let tol_cd = if f.starts_with('s') { 0.03 } else { 0.025 };
             assert!(dcd < tol_cd, "NACA {f} α={}: Cd {} / {}", x[0], r.cd, x[2]);
             assert!(dxu < 0.012 && dxl < 0.012, "NACA {f} α={}: xtr", x[0]);
         }
