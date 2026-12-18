@@ -33,10 +33,11 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - [x] Sınır tabakası kapanışları + eᴺ geçiş + gecikme denklemi; doğrudan yürütücü. Blasius θ %1, Hiemenz %2, Howarth ayrılma %3, XFOIL düz levha Cd farkı %2.6
 - [x] Viskoz–viskoz olmayan bağlaşım (Newton, iz dahil), polar taraması (sürekli başlatma + yedek stratejiler). XFOIL ile (NACA 0012/2412, Re 1e6, α 0–8°): ΔCd ≤ %1.7, ΔCl ≤ 0.007, Δxtr ≤ 0.003
 - [x] Sivri TE yakınsaması, 12× hız (seyrek-önce sütun sıralaması + vektörleşen LU): ~0.2 s/nokta
-- [ ] AÇIK: sivri TE'de düşük/yüksek α Cl farkı XFOIL'e göre 0.02–0.036 (Cd ve geçiş uyumlu)
+- [x] Sivri TE'de Cl farkı XFOIL'e göre 0.02–0.036'dan ≤0.016'ya indi (s0012, Re 1e6, α 0–8°; Cd ≤%2.5)
 - [x] Doğrulama turu: Cdf XFOIL döküm integraliyle %0.2 (XFOIL polar "CDp" = basınç integrali, CD−CDF değil); durma noktası salınımı giderildi; düşük Re (1e5, 3e5) NACA 2412/4415 XFOIL'e Cd %2.1, Cl ≤0.017
 - [x] HATA DÜZELTİLDİ: yakınsama kriteri sönümlenmiş adıma bakıyordu (sahte "yakınsadı"); artık adım + artık birlikte. Tüm doğrulama testleri yeni kriterle de geçiyor
-- [ ] AÇIK (öncelikli): ince/sivri firar kenarlı profiller (E387, kama ~4°) yakınsamıyor. Kök neden: Neumann (normal hız) panel formülasyonu ince TE'de kötü koşullu. Çözüm: XFOIL gibi akım fonksiyonu (Dirichlet) formülasyonuna geçiş
+- [x] İnce/sivri firar kenarlı profiller (E387) yakınsıyor. Kök neden: kare Neumann sisteminde TE düğüm γ'sı kötü koşulluydu (E387'de 1.57, komşular ~0.95). Çözüm: tam Dirichlet geçişi yerine, teğetlik denklemleri kısıtlı en küçük kareler + XFOIL GGCALC'deki "TE içinde açıortay boyunca iç hız = 0" koşulu. E387 Re 2e5/3e5, α −2…10° tüm noktalar yakınsıyor (test)
+- [ ] E387 sonuçlarını NASA TM-4062 tünel verisiyle karşılaştır (veri dosyası gerekli)
 - [ ] Rüzgâr tüneli: Ladson TM-4074 (NACA 0012, Re 6e6, sargı kum şeridi) Cd −%3…−30, Cl +0.004…+0.14 (α↑); kaba şerit pürüzlülüğü modellenmiyor → temiz veri gerekli (E387 TM-4062)
 - [x] Viskoz analiz arayüzde: Re/Ncrit/zorlanmış geçiş/model, Re hesaplayıcı (kiriş-hız-irtifa), Cp viskoz+viskoz olmayan, sınır tabakası grafikleri (Cf, H, θ, δ*, ue), polar (Cl–α, Cl–Cd, Cm–α, Cl/Cd–α), çoklu polar, CSV
 - [x] Sağlamlık: 4 profil × 17 açı (−4…12°) varsayılan geometride hepsi yakınsıyor (test)

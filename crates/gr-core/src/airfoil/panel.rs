@@ -41,6 +41,9 @@ pub(crate) struct Assembly {
     /// Küt firar kenarı paneli: (SCS, SDS, birim teğet x, y, uzunluk)
     pub te: Option<(f64, f64, f64, f64, f64)>,
     pub lu: Lu,
+    /// Sivri TE: teğetlik satırları (n × (n+1)); doluysa `lu` kısıtlı en
+    /// küçük kareler (KKT) sistemidir, bkz. `Assembly::new`
+    sharp_rows: Option<Vec<f64>>,
 }
 
 impl Assembly {
@@ -86,7 +89,7 @@ impl Assembly {
             None
         };
 
-        let mut asm = Assembly { x, y, n, len, tx, ty, xm, ym, nx, ny, te, lu: Lu { a: vec![], piv: vec![], n: 0 } };
+        let mut asm = Assembly { x, y, n, len, tx, ty, xm, ym, nx, ny, te, sharp_rows: None, lu: Lu { a: vec![], piv: vec![], n: 0 } };
         let mut a = vec![0.0; m * m];
         for i in 0..n {
             let v = asm.vortex_unit_velocity(asm.xm[i], asm.ym[i], Some(i));
@@ -94,11 +97,82 @@ impl Assembly {
                 a[i * m + k] = vx * asm.nx[i] + vy * asm.ny[i];
             }
         }
+        if asm.te.is_none() && n >= 6 {
+            // Sivri firar kenarı: kare Neumann sisteminde TE düğüm γ'ları kötü
+            // koşulludur (yalnızca iki panel + Kutta ile belirlenir); ince
+            // kamalı profillerde sahte tepe çıkar (E387: |γ_TE| 1.57, komşular
+            // ~0.95) ve viskoz Newton yakınsamaz. XFOIL (GGCALC) akım fonksiyonu
+            // formülasyonunda çakışan TE düğümünün denklemi yerine "TE'nin hemen
+            // içinde, açıortay boyunca iç hız = 0" koşulunu koyar. Neumann'da
+            // boş satır olmadığından: n teğetlik denklemi en küçük kareler
+            // anlamında, iki kısıtla çözülür:
+            //   Kutta: γ₀ + γₙ = 0
+            //   iç hız: (V∞ + Vγ + Vσ)·b = 0, nokta `te_point`
+            // Kısıtlar üst/alt simetrik; simetrik profilde α = 0'da Cl = 0
+            // korunur. KKT: [AᵀA Cᵀ; C 0][γ; λ] = [Aᵀb; d].
+            // (Denenen alternatif: iki yüzeyden ekstrapolasyon ortalaması;
+            // E387'yi yakınsattı ama s0012'de Cl farkını büyüttü.)
+            let t = &a[..n * m];
+            let q = m + 2;
+            let mut k = vec![0.0; q * q];
+            for i in 0..m {
+                for j in 0..m {
+                    k[i * q + j] = (0..n).map(|r| t[r * m + i] * t[r * m + j]).sum();
+                }
+            }
+            let (px, py, bx, by) = asm.te_point();
+            let c2: Vec<f64> = asm.vortex_unit_velocity(px, py, None).iter().map(|(vx, vy)| vx * bx + vy * by).collect();
+            for i in 0..m {
+                let c1 = if i == 0 || i == n { 1.0 } else { 0.0 };
+                k[i * q + m] = c1;
+                k[m * q + i] = c1;
+                k[i * q + m + 1] = c2[i];
+                k[(m + 1) * q + i] = c2[i];
+            }
+            asm.sharp_rows = Some(t.to_vec());
+            asm.lu = Lu::factor(k, q).ok_or(SolveError::Singular)?;
+            return Ok(asm);
+        }
         // Kutta koşulu
         a[n * m] = 1.0;
         a[n * m + n] = 1.0;
         asm.lu = Lu::factor(a, m).ok_or(SolveError::Singular)?;
         Ok(asm)
+    }
+
+    /// Sivri TE'de iç hız koşulunun noktası ve açıortay yönü (gövde içi,
+    /// TE'den 0.1·min panel boyu geride; XFOIL GGCALC gibi).
+    pub fn te_point(&self) -> (f64, f64, f64, f64) {
+        let n = self.n;
+        let (bx, by) = (-self.tx[0] + self.tx[n - 1], -self.ty[0] + self.ty[n - 1]);
+        let l = bx.hypot(by);
+        let (bx, by) = (bx / l, by / l);
+        let e = 0.1 * self.len[0].min(self.len[n - 1]);
+        let (xt, yt) = (0.5 * (self.x[0] + self.x[n]), 0.5 * (self.y[0] + self.y[n]));
+        (xt - e * bx, yt - e * by, bx, by)
+    }
+
+    /// Sivri TE'de iç hız koşulunun sağ tarafı: −(dış hız)·açıortay.
+    /// Kare (küt TE) sistemde gerekmez; `solve` ek elemanı yok sayar.
+    pub fn te_rhs(&self, vx: f64, vy: f64) -> Option<f64> {
+        self.sharp_rows.as_ref()?;
+        let (_, _, bx, by) = self.te_point();
+        Some(-(vx * bx + vy * by))
+    }
+
+    /// Sistem çözümü. `b`: n teğetlik sağ tarafı + Kutta sağ tarafı (n+1),
+    /// sivri TE'de isteğe bağlı iç hız koşulu sağ tarafı (`te_rhs`);
+    /// dönüş: düğüm γ'ları (n+1).
+    pub fn solve(&self, b: Vec<f64>) -> Vec<f64> {
+        let Some(t) = &self.sharp_rows else { return self.lu.solve(b) };
+        let n = self.n;
+        let m = n + 1;
+        let mut r: Vec<f64> = (0..m).map(|i| (0..n).map(|row| t[row * m + i] * b[row]).sum()).collect();
+        r.push(b[n]);
+        r.push(b.get(n + 1).copied().unwrap_or(0.0));
+        let mut x = self.lu.solve(r);
+        x.truncate(m);
+        x
     }
 
     /// (px, py) noktasında, her düğümdeki birim γ'nın oluşturduğu hız
@@ -176,10 +250,11 @@ impl PanelSolver {
         let rhs = |vx: f64, vy: f64| {
             let mut b: Vec<f64> = (0..n).map(|i| -(vx * asm.nx[i] + vy * asm.ny[i])).collect();
             b.push(0.0);
+            b.extend(asm.te_rhs(vx, vy));
             b
         };
-        let gamma0 = asm.lu.solve(rhs(1.0, 0.0));
-        let gamma90 = asm.lu.solve(rhs(0.0, 1.0));
+        let gamma0 = asm.solve(rhs(1.0, 0.0));
+        let gamma90 = asm.solve(rhs(0.0, 1.0));
         Ok(PanelSolver { x: asm.x, y: asm.y, gamma0, gamma90 })
     }
 
