@@ -4,6 +4,7 @@ import "./styles.css";
 import { FixedWing, Multirotor, Vtol } from "./drawings";
 import { Lang, STRINGS, Strings, loadLang, saveLang } from "./i18n";
 import { AirfoilWorkspace } from "./airfoil";
+import { WingWorkspace } from "./wing";
 
 type Vehicle = "fixed" | "multirotor" | "vtol";
 
@@ -56,7 +57,7 @@ function Start({ t, onOpen }: { t: Strings; onOpen: (v: Vehicle) => void }) {
 type Tab = { key: Key; phase?: number };
 const FIXED_TABS: Tab[] = [
   { key: "airfoil" },
-  { key: "navWing", phase: 3 },
+  { key: "navWing" },
   { key: "navPlane", phase: 3 },
   { key: "navPropulsion", phase: 5 },
   { key: "navPerformance", phase: 7 },
@@ -65,6 +66,7 @@ const FIXED_TABS: Tab[] = [
 function ModuleShell({ t, vehicle, onBack }: { t: Strings; vehicle: Vehicle; onBack: () => void }) {
   const v = VEHICLES.find((x) => x.id === vehicle)!;
   const tabs = vehicle === "fixed" ? FIXED_TABS : [];
+  const [active, setActive] = useState<Key>("airfoil");
   return (
     <div class="module">
       <header>
@@ -75,13 +77,19 @@ function ModuleShell({ t, vehicle, onBack }: { t: Strings; vehicle: Vehicle; onB
         <div class="module-body">
           <nav class="tabs">
             {tabs.map((tab, i) => (
-              <button key={tab.key} disabled={!!tab.phase} aria-current={i === 0 ? "page" : undefined}>
+              <button key={tab.key} disabled={!!tab.phase} aria-current={tab.key === active ? "page" : undefined} onClick={() => setActive(tab.key)}>
                 {t[tab.key]}
                 {tab.phase && <small>{t.phase} {tab.phase}</small>}
               </button>
             ))}
           </nav>
-          <AirfoilWorkspace t={t} />
+          {/* Sekmeler arası geçişte durum korunsun: ikisi de bağlı, biri gizli */}
+          <div class="tab-panel" hidden={active !== "airfoil"}>
+            <AirfoilWorkspace t={t} />
+          </div>
+          <div class="tab-panel" hidden={active !== "navWing"}>
+            <WingWorkspace t={t} />
+          </div>
         </div>
       ) : (
         <main class="placeholder">{t.underConstruction}</main>

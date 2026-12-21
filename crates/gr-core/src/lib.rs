@@ -7,3 +7,4 @@ pub mod airfoil;
 pub mod atmosphere;
 pub mod bl;
 pub mod units;
+pub mod wing;

@@ -107,6 +107,61 @@ fn default_hinge() -> f64 {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct WingSectionArgs {
+    y: f64,
+    chord: f64,
+    #[serde(default)]
+    offset: f64,
+    #[serde(default)]
+    dihedral: f64,
+    #[serde(default)]
+    twist: f64,
+    /// "naca:2412", "lib:e387" ya da boş (düz levha)
+    #[serde(default)]
+    airfoil: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WingArgs {
+    sections: Vec<WingSectionArgs>,
+    #[serde(default = "default_nc")]
+    nc: usize,
+    #[serde(default = "default_nhalf")]
+    n_half: usize,
+    #[serde(default)]
+    alphas: Vec<f64>,
+    /// Açıklık dağılımı istenen açı (verilmezse ilk açı)
+    #[serde(default)]
+    span_alpha: Option<f64>,
+    #[serde(default)]
+    x_ref: Option<f64>,
+}
+
+fn default_nc() -> usize {
+    16
+}
+fn default_nhalf() -> usize {
+    20
+}
+
+fn airfoil_spec(spec: &str) -> Result<Option<Airfoil>, String> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return Ok(None);
+    }
+    if let Some(d) = spec.strip_prefix("naca:") {
+        // VLM yalnız kamber çizgisini kullanır; düşey modda kamber analitik olarak tam
+        return naca_with(d.trim(), 200, false, ThicknessMode::Vertical).map(Some).map_err(|e| e.to_string());
+    }
+    if let Some(id) = spec.strip_prefix("lib:") {
+        return gr_core::airfoil::db::get(id.trim()).map(|e| Some(e.airfoil())).ok_or_else(|| format!("airfoil not in library: {id}"));
+    }
+    Err(format!("unknown airfoil spec: {spec}"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LibLoadArgs {
     id: String,
     #[serde(default)]
@@ -326,6 +381,53 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 }),
             })
         }
+        "wing_solve" => {
+            use gr_core::wing::{vlm::Vlm, Section, Wing};
+            let a: WingArgs = args(input)?;
+            if a.sections.len() > 40 || a.alphas.len() > 100 {
+                return Err("too many sections or angles".into());
+            }
+            let nc = a.nc.clamp(2, 40);
+            let nh = a.n_half.clamp(2, 60);
+            if nc * 2 * nh > 2400 {
+                return Err("too many panels (nc × 2·n_half ≤ 2400)".into());
+            }
+            let mut secs = Vec::new();
+            for s in &a.sections {
+                if !(s.dihedral.abs() < 89.0 && s.twist.abs() < 45.0) {
+                    return Err("dihedral or twist out of range".into());
+                }
+                secs.push(Section { y: s.y, chord: s.chord, offset: s.offset, dihedral_deg: s.dihedral, twist_deg: s.twist, airfoil: airfoil_spec(&s.airfoil)? });
+            }
+            let w = Wing::new("wing", secs).map_err(|e| format!("invalid wing: {e:?}"))?;
+            let mut v = Vlm::new(&w, nc, nh).ok_or("singular VLM system (check geometry)")?;
+            if let Some(x) = a.x_ref {
+                v.x_ref = x;
+            }
+            let fin = |x: f64| if x.is_finite() { json!(x) } else { Value::Null };
+            let pts: Vec<Value> = a
+                .alphas
+                .iter()
+                .map(|&al| {
+                    let r = v.solve(al);
+                    json!({"alpha": al, "cl": r.cl, "cdi": r.cdi, "cm": r.cm, "e": fin(r.e)})
+                })
+                .collect();
+            let sa = a.span_alpha.or(a.alphas.first().copied()).unwrap_or(0.0);
+            let rs = v.solve(sa);
+            let r = v.reference;
+            let m = &v.mesh;
+            let mesh_pts: Vec<[f64; 3]> = m.pts.clone();
+            Ok(json!({
+                "reference": {"area": r.area, "span": r.span, "mac": r.mac, "macXle": r.mac_x_le, "macY": r.mac_y, "aspectRatio": r.aspect_ratio, "sweepC4": r.sweep_c4_deg},
+                "xRef": v.x_ref,
+                "panels": v.panel_count(),
+                "mesh": {"nc": m.nc, "ns": m.ns, "pts": mesh_pts},
+                "points": pts,
+                "span": {"alpha": sa, "y": rs.span_y, "cl": rs.span_cl, "clc": rs.span_clc, "ai": rs.span_ai_deg},
+                "dcp": rs.dcp,
+            }))
+        }
         "export_dat" => {
             let a: ExportArgs = args(input)?;
             let foil = Airfoil::new(a.name, a.x, a.y).map_err(|e| e.to_string())?;
@@ -493,5 +595,18 @@ mod tests {
         assert!(dispatch("inviscid", json!({"x": f["x"], "y": f["y"], "alphas": [0.0], "mach": 0.95})).is_err());
         let v = dispatch("viscous", json!({"x": f["x"], "y": f["y"], "re": 1e6, "alpha": 2.0, "mach": 0.3, "xfoilMode": true})).unwrap();
         assert!(v["converged"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn wing_command() {
+        let r = dispatch("wing_solve", json!({
+            "sections": [{"y": 0.0, "chord": 1.0, "airfoil": "naca:0012"}, {"y": 3.0, "chord": 1.0, "airfoil": "naca:0012"}],
+            "nc": 12, "nHalf": 20, "alphas": [0.0, 5.0]
+        })).unwrap();
+        assert!((r["reference"]["aspectRatio"].as_f64().unwrap() - 6.0).abs() < 1e-9);
+        let cl = r["points"][1]["cl"].as_f64().unwrap();
+        assert!((cl - 0.37).abs() < 0.01, "CL {cl}");
+        assert!(r["points"][0]["cl"].as_f64().unwrap().abs() < 1e-6);
+        assert!(dispatch("wing_solve", json!({"sections": [{"y": 0.0, "chord": 1.0}, {"y": 3.0, "chord": 1.0, "airfoil": "lib:nonexistent"}]})).is_err());
     }
 }

@@ -258,3 +258,24 @@ button { font: inherit; color: inherit; }
 .summary td { text-align: right; padding: 3px 10px; border-bottom: 1px solid var(--film); }
 .summary td:first-child, .summary th:first-child { padding-left: 0; text-align: left; }
 .summary .warn { color: var(--test); }
+
+/* Sekme panelleri: ızgara hücresini doldurur, gizli olan yer kaplamaz */
+.tab-panel { display: grid; min-height: 0; }
+.tab-panel[hidden] { display: none; }
+
+/* Kanat: geniş girdi sütunu ve bölüm tablosu */
+.workspace:has(> .inputs.wide) { grid-template-columns: 430px 1fr; }
+.table-wrap { overflow-x: auto; margin-bottom: 8px; }
+table.sections { border-collapse: collapse; width: 100%; table-layout: fixed; font-variant-numeric: tabular-nums; }
+table.sections th { font-weight: 400; color: var(--ink-2); font-size: var(--t-1); text-align: left; padding: 0 3px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.sections td { padding: 2px 3px; }
+table.sections input { width: 100%; min-width: 0; font: inherit; padding: 3px 5px; border: 1px solid var(--rule); border-radius: 2px; background: #fff; }
+table.sections input:disabled { background: var(--film); color: var(--ink-2); }
+table.sections td:last-child { width: 1.5em; }
+.row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 10px; }
+.readout.big.four { grid-template-columns: repeat(4, auto 1fr); gap: 4px 12px; margin: 0; }
+.view3d { margin: 0; background: #fff; border: 1px solid var(--rule); }
+.view3d svg { display: block; cursor: grab; touch-action: none; }
+.view3d svg:active { cursor: grabbing; }
+.view3d svg:focus-visible { outline: 2px solid var(--data); outline-offset: -2px; }
+.view3d figcaption { display: flex; justify-content: space-between; padding: 4px 8px; color: var(--ink-2); font-size: var(--t-1); border-top: 1px solid var(--rule); }

@@ -63,6 +63,11 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - ✅ Doğrulama: XFOIL ve tünel verisiyle karşılaştırma
 
 ### Faz 3: Kanat ve uçak geometrisi + aerodinamik
+- [x] Kanat geometrisi: yarı kanat bölümleri (y, veter, HK kaçıklığı, dihedral, burulma, profil: NACA / kütüphane), referans değerler (alan, açıklık, AR, MAC ve konumu, ¼ veter oku; yamuk kanatta analitikle birebir)
+- [x] VLM (halka girdap, kamburlu yüzey, Trefftz düzleminde indüklenmiş sürükleme, θ-ortası değerlendirme): eliptik kanatta e = 0.9996; AeroSandbox VLM'e CL %0.05, CDi %0.1–2.2 (yakın alan / Trefftz farkı); NACA 4412 kanatta α₀ ince profil kuramına (−4.15°) yakınsıyor; Cm %2
+- [x] Arayüz: bölüm tablosu, planform (MAC, moment referansı), bağımlılıksız 3D görünüm (ΔCp renkli, sürükle/klavye ile döndürme), CL–α, CL–CDi, Cm–α, e–α, eliptik referanslı açıklık yük dağılımı
+- [ ] Profil sürüklemesi ve tutunma kaybı: 2D viskoz polarlardan (XFLR5 gibi) — doğrusal olmayan taşıma çizgisi + VLM viskoz düzeltmesi
+- [ ] Kuyruk, gövde, çoklu yüzey; stabilite
 - Çok bölmeli kanat (kiriş, ok açısı, dihedral, burulma), yatay/dikey kuyruk, gövde
 - Çözücüler: LLT (doğrusal olmayan), VLM, 3D panel
 - 3D görünüm: Cp dağılımı, iz, ağırlık merkezi, nötr nokta

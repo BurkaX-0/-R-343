@@ -123,3 +123,11 @@ mod tests {
         assert!((cl + cl2).abs() < 0.01, "simetri {cl} {cl2}");
     }
 }
+
+/// Kamber çizgisi z/c, verilen x/c noktalarında (normalize profil;
+/// aynı x'teki üst ve alt yüzeyin ortalaması).
+pub fn camber_line(a: &Airfoil, xs: &[f64]) -> Vec<f64> {
+    let n = a.normalized();
+    let (up, lo) = surfaces(&n);
+    xs.iter().map(|&x| 0.5 * (interp(&up, x) + interp(&lo, x))).collect()
+}
