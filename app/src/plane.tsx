@@ -21,7 +21,33 @@ interface Tail {
   airfoil: string;
 }
 
+type CtlKind = "elevator" | "aileron" | "rudder";
+interface Ctl {
+  on: boolean;
+  hinge: string;
+  eta0: string;
+  eta1: string;
+  deflection: string;
+}
+const DEFAULT_CTL: Record<CtlKind, Ctl> = {
+  elevator: { on: true, hinge: "0.70", eta0: "0", eta1: "1", deflection: "0" },
+  aileron: { on: true, hinge: "0.75", eta0: "0.5", eta1: "0.95", deflection: "0" },
+  rudder: { on: true, hinge: "0.60", eta0: "0", eta1: "1", deflection: "0" },
+};
+
+interface Mode {
+  name: "short_period" | "phugoid" | "dutch_roll" | "roll" | "spiral" | "roll_spiral" | "aperiodic";
+  re: number;
+  im: number;
+  freq: number | null;
+  zeta: number | null;
+  tHalf: number | null;
+}
+
 interface PlanePoint {
+  cdv: number | null;
+  cd: number | null;
+  stalled: number;
   alpha: number;
   cl: number;
   cdi: number;
@@ -43,6 +69,9 @@ interface PlaneResult {
   points: PlanePoint[];
   stability: { clAlpha: number; cmAlpha: number; xNp: number; staticMargin: number; cyBeta: number; clBeta: number; cnBeta: number };
   trim: { alpha: number; cl: number; cdi: number; speed: number | null } | null;
+  level: { speed: number; alpha: number; elevator: number; cl: number; cdi: number; cdv: number | null; ld: number; drag: number; power: number } | null;
+  dynamics: { speed: number; alpha: number; inertiaEstimated: boolean; inertia: { ixx: number; iyy: number; izz: number; ixz: number }; longitudinal: Mode[]; lateral: Mode[]; derivatives: Record<"clQ" | "cmQ" | "cyP" | "clP" | "cnP" | "cyR" | "clR" | "cnR", number> } | null;
+  controls: { kind: CtlKind; cl: number; cm: number; cy: number; cRoll: number; cn: number }[];
   view: { alpha: number; quads: { p: number[][]; dcp: number }[] };
   warnings: string[];
 }
@@ -51,13 +80,18 @@ const DEFAULT_HT: Tail = { on: true, span: "0.60", root: "0.16", tip: "0.11", sw
 const DEFAULT_VT: Tail = { on: true, span: "0.22", root: "0.18", tip: "0.10", sweep: "0.08", x: "0.93", z: "0.05", incidence: "0", airfoil: "0009" };
 const SURF_COLORS = ["var(--data)", "var(--test)", "var(--ink-2)"];
 
-export function PlaneWorkspace({ t, wingRows }: { t: Strings; wingRows: Row[] }) {
+export function PlaneWorkspace({ t, wingRows, onWingRows }: { t: Strings; wingRows: Row[]; onWingRows: (rows: Row[]) => void }) {
   const [wingInc, setWingInc] = useState("2");
   const [ht, setHt] = useState<Tail>(DEFAULT_HT);
   const [vt, setVt] = useState<Tail>(DEFAULT_VT);
   const [xRefText, setXRefText] = useState("");
   const [massText, setMassText] = useState("1.5");
   const [beta, setBeta] = useState(0);
+  const [ctl, setCtl] = useState(DEFAULT_CTL);
+  const [speed, setSpeed] = useState("13");
+  const [altitude, setAltitude] = useState("0");
+  const [viscous, setViscous] = useState(false);
+  const [inertia, setInertia] = useState({ ixx: "", iyy: "", izz: "", ixz: "" });
   const [aFrom, setAFrom] = useState(-4);
   const [aTo, setATo] = useState(10);
   const [aStep, setAStep] = useState(2);
@@ -91,11 +125,25 @@ export function PlaneWorkspace({ t, wingRows }: { t: Strings; wingRows: Row[] })
       for (let a = aFrom; a <= aTo + 1e-9 && alphas.length < 40 && aStep > 0; a += aStep) alphas.push(Math.round(a * 1000) / 1000);
       const mass = massText.trim() === "" ? undefined : parseNum(massText);
       const xRef = xRefText.trim() === "" ? undefined : parseNum(xRefText);
+      const controls = (Object.keys(ctl) as CtlKind[])
+        .filter((k) => ctl[k].on)
+        .map((k) => ({ kind: k, hinge: parseNum(ctl[k].hinge), eta0: parseNum(ctl[k].eta0), eta1: parseNum(ctl[k].eta1), deflection: parseNum(ctl[k].deflection) }));
+      if (controls.some((c) => ![c.hinge, c.eta0, c.eta1, c.deflection].every(Number.isFinite)) || !Number.isFinite(parseNum(speed)) || !Number.isFinite(parseNum(altitude))) {
+        setError(t.planeInvalidNumber);
+        return;
+      }
+      // Ixx, Iyy, Izz birlikte verilirse kullanılır; yoksa kestirim
+      const given = [inertia.ixx, inertia.iyy, inertia.izz].every((v) => v.trim() !== "" && parseNum(v) > 0);
       setBusy(true);
       call<PlaneResult>("plane_solve", {
         surfaces,
         alphas,
         beta,
+        controls,
+        speed: parseNum(speed),
+        altitude: parseNum(altitude),
+        viscous,
+        inertia: given ? { ixx: parseNum(inertia.ixx), iyy: parseNum(inertia.iyy), izz: parseNum(inertia.izz), ixz: parseNum(inertia.ixz || "0") || 0 } : undefined,
         nc: 10,
         nHalf: 16,
         mass: mass != null && Number.isFinite(mass) && mass > 0 ? mass : undefined,
@@ -110,7 +158,53 @@ export function PlaneWorkspace({ t, wingRows }: { t: Strings; wingRows: Row[] })
         .finally(() => id === req.current && setBusy(false));
     }, 300);
     return () => clearTimeout(timer);
-  }, [wingRows, wingInc, ht, vt, xRefText, massText, beta, aFrom, aTo, aStep]);
+  }, [wingRows, wingInc, ht, vt, xRefText, massText, beta, aFrom, aTo, aStep, ctl, speed, altitude, viscous, inertia]);
+
+  const download = (text: string, name: string, type: string) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const savePlane = () =>
+    download(JSON.stringify({ format: "GR-343 aircraft", version: 1, wingRows, wingInc, ht, vt, ctl, xRef: xRefText, mass: massText, inertia, speed, altitude, viscous, beta, alpha: { from: aFrom, to: aTo, step: aStep } }, null, 2), "aircraft.gr343.json", "application/json");
+  const openPlane = async (e: Event) => {
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
+    if (!f) return;
+    try {
+      const d = JSON.parse(await f.text());
+      if (d.format !== "GR-343 aircraft" || !Array.isArray(d.wingRows) || d.wingRows.length < 2) throw new Error();
+      onWingRows(d.wingRows);
+      setWingInc(d.wingInc ?? "0");
+      setHt({ ...DEFAULT_HT, ...d.ht });
+      setVt({ ...DEFAULT_VT, ...d.vt });
+      setCtl({ ...DEFAULT_CTL, ...d.ctl });
+      setXRefText(d.xRef ?? "");
+      setMassText(d.mass ?? "");
+      setInertia({ ixx: "", iyy: "", izz: "", ixz: "", ...d.inertia });
+      setSpeed(d.speed ?? "13");
+      setAltitude(d.altitude ?? "0");
+      setViscous(!!d.viscous);
+      setBeta(d.beta ?? 0);
+      if (d.alpha) (setAFrom(d.alpha.from), setATo(d.alpha.to), setAStep(d.alpha.step));
+      setError(null);
+    } catch {
+      setError(t.planeFileInvalid);
+    }
+    input.value = "";
+  };
+  const exportCsv = () => {
+    if (!res) return;
+    const lines = ["alpha,CL,CDi,CDv,CD,Cm,CY,Cl_roll,Cn,V_level,stalled_strips"];
+    for (const p of res.points) lines.push([p.alpha, p.cl, p.cdi, p.cdv ?? "", p.cd ?? "", p.cm, p.cy, p.cRoll, p.cn, p.speed ?? "", p.stalled].join(","));
+    if (res.dynamics) {
+      lines.push("", "mode,re_1/s,im_rad/s,freq_Hz,zeta,t_half_or_double_s");
+      for (const m of [...res.dynamics.longitudinal, ...res.dynamics.lateral]) lines.push([m.name, m.re, m.im, m.freq ?? "", m.zeta ?? "", m.tHalf ?? ""].join(","));
+    }
+    download(lines.join("\n"), "aircraft.csv", "text/csv");
+  };
 
   // Üstten görünüm: simetrik yüzeylerin dış hatları, dikey kuyruğun kök veteri
   const top: Series[] = [];
@@ -169,6 +263,7 @@ export function PlaneWorkspace({ t, wingRows }: { t: Strings; wingRows: Row[] })
   );
 
   const pts = res?.points ?? [];
+  const hasCd = pts.length > 0 && pts.every((p) => p.cd != null);
   const st = res?.stability;
   const sm = st ? st.staticMargin * 100 : 0;
   const surfSeries: Series[] = res
@@ -192,6 +287,46 @@ export function PlaneWorkspace({ t, wingRows }: { t: Strings; wingRows: Row[] })
           {tailEditor(ht, setHt, false)}
           {tailEditor(vt, setVt, true)}
           <p class="note">{t.tailNote}</p>
+          <div class="btnrow">
+            <button class="plain" onClick={savePlane}>
+              {t.savePlane}
+            </button>
+            <label class="plain filebtn">
+              {t.openPlane}
+              <input type="file" accept=".json" onChange={openPlane} />
+            </label>
+          </div>
+        </section>
+        <section>
+          <h3>{t.controlSurfaces}</h3>
+          {(["elevator", "aileron", "rudder"] as CtlKind[])
+            .filter((k) => (k === "elevator" ? ht.on : k === "rudder" ? vt.on : true))
+            .map((k) => (
+              <div key={k}>
+                <label class="check">
+                  <input type="checkbox" checked={ctl[k].on} onChange={(e) => setCtl({ ...ctl, [k]: { ...ctl[k], on: e.currentTarget.checked } })} />
+                  {t[k]}
+                </label>
+                {ctl[k].on && (
+                  <div class="grid2f">
+                    {(
+                      [
+                        ["hinge", `${t.hinge} x/c`],
+                        ["deflection", `${t.deflection} [°]`],
+                        ["eta0", t.spanFrom],
+                        ["eta1", t.spanTo],
+                      ] as [keyof Ctl, string][]
+                    ).map(([f, label]) => (
+                      <label class="field" key={f}>
+                        <span>{label}</span>
+                        <input inputMode="decimal" value={ctl[k][f] as string} onInput={(e) => setCtl({ ...ctl, [k]: { ...ctl[k], [f]: e.currentTarget.value } })} />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          <p class="note">{t.controlNote}</p>
         </section>
         <section>
           <h3>{t.wingAnalysis}</h3>
@@ -208,7 +343,26 @@ export function PlaneWorkspace({ t, wingRows }: { t: Strings; wingRows: Row[] })
               <span>{t.sideslip} β [°]</span>
               <input type="number" step={1} min={-30} max={30} value={beta} onInput={(e) => setBeta(Number(e.currentTarget.value) || 0)} />
             </label>
+            <label class="field">
+              <span>{t.flightSpeed} [m/s]</span>
+              <input inputMode="decimal" value={speed} onInput={(e) => setSpeed(e.currentTarget.value)} />
+            </label>
+            <label class="field">
+              <span>{t.altitude} [m]</span>
+              <input inputMode="decimal" value={altitude} onInput={(e) => setAltitude(e.currentTarget.value)} />
+            </label>
+            {(["ixx", "iyy", "izz", "ixz"] as const).map((k) => (
+              <label class="field" key={k}>
+                <span>I{k.slice(1)} [kg·m²]</span>
+                <input inputMode="decimal" placeholder={res?.dynamics ? num(res.dynamics.inertia[k], 4) : t.auto} value={inertia[k]} onInput={(e) => setInertia({ ...inertia, [k]: e.currentTarget.value })} />
+              </label>
+            ))}
           </div>
+          <p class="note">{t.inertiaNote}</p>
+          <label class="check">
+            <input type="checkbox" checked={viscous} onChange={(e) => setViscous(e.currentTarget.checked)} />
+            {t.addProfileDrag}
+          </label>
           <div class="row3">
             <label class="field">
               <span>α {t.from}</span>
@@ -253,13 +407,14 @@ export function PlaneWorkspace({ t, wingRows }: { t: Strings; wingRows: Row[] })
 
       <div class="plots">
         {error && <p class="error">{error}</p>}
-        {busy && <p class="note">{t.computing}</p>}
+        {busy && <p class="note">{viscous ? t.computingPolars : t.computing}</p>}
         <Plot title={t.topView} height={260} equalAspect xLabel="y [m]" yLabel="−x [m]" series={top} />
         {res && (
           <>
             <View3D quads={res.view.quads.map((q) => q.p)} values={res.view.quads.map((q) => q.dcp)} height={320} label={`${t.view3d}: ΔCp, α = ${num(res.view.alpha, 1)}°`} resetLabel={t.resetView} />
             {res.warnings.includes("statically_unstable") && <p class="error">{t.warnUnstable}</p>}
             {res.warnings.includes("directionally_unstable") && <p class="error">{t.warnDirUnstable}</p>}
+            <h3>{t.fixedTrim}</h3>
             {res.trim ? (
               <dl class="readout big four">
                 <dt>{t.trimAlpha}</dt>
@@ -280,11 +435,110 @@ export function PlaneWorkspace({ t, wingRows }: { t: Strings; wingRows: Row[] })
                 β = {num(beta, 1)}°, α = {num(pts[0].alpha, 1)}°: CY {num(pts[0].cy, 5)}, Cl {num(pts[0].cRoll, 5)}, Cn {num(pts[0].cn, 5)}
               </p>
             )}
+            {res.warnings.includes("no_elevator_trim") && <p class="error">{t.noElevatorTrim}</p>}
+            {res.warnings.includes("trim_stalled") && <p class="error">{t.trimStalled}</p>}
+            {res.level && (
+              <>
+                <h3>
+                  {t.levelFlight}, {num(res.level.speed, 1)} m/s
+                </h3>
+                <dl class="readout big four">
+                  <dt>α</dt>
+                  <dd>{num(res.level.alpha, 2)}°</dd>
+                  <dt>{t.elevator}</dt>
+                  <dd>{num(res.level.elevator, 2)}°</dd>
+                  <dt>CL</dt>
+                  <dd>{num(res.level.cl, 3)}</dd>
+                  <dt>{res.level.cdv != null ? "L/D" : "CDi"}</dt>
+                  <dd>{res.level.cdv != null ? num(res.level.ld, 1) : num(res.level.cdi, 5)}</dd>
+                </dl>
+                {res.level.cdv != null && (
+                  <p class="note">
+                    {t.dragForce} {num(res.level.drag, 2)} N, {t.dragPower} {num(res.level.power, 1)} W. {t.noFuselage}
+                  </p>
+                )}
+              </>
+            )}
+            {res.dynamics && (
+              <>
+                <h3>
+                  {t.dynamicModes}, {num(res.dynamics.speed, 1)} m/s
+                </h3>
+                <div class="table-wrap">
+                  <table class="results">
+                    <thead>
+                      <tr>
+                        <th>{t.mode}</th>
+                        <th>λ [1/s]</th>
+                        <th>{t.frequency} [Hz]</th>
+                        <th>{t.damping} ζ</th>
+                        <th>{t.halfTime} [s]</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...res.dynamics.longitudinal, ...res.dynamics.lateral].map((m, k) => (
+                        <tr key={k}>
+                          <td>{t[`mode_${m.name}`]}</td>
+                          <td>
+                            {num(m.re, 3)}
+                            {m.im > 0 && ` ± ${num(m.im, 3)}i`}
+                          </td>
+                          <td>{m.freq != null ? num(m.freq, 3) : "—"}</td>
+                          <td>{m.zeta != null ? num(m.zeta, 3) : "—"}</td>
+                          <td>
+                            {m.tHalf != null ? num(m.tHalf, 2) : "—"}
+                            {m.re > 0 && ` (${t.doubles})`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p class="note">
+                  {res.dynamics.inertiaEstimated && t.inertiaEstimated} {t.modesNote}
+                </p>
+              </>
+            )}
+            {res.controls.length > 0 && (
+              <>
+                <h3>{t.controlEffect}</h3>
+                <div class="table-wrap">
+                  <table class="results">
+                    <thead>
+                      <tr>
+                        <th />
+                        <th>CL</th>
+                        <th>Cm</th>
+                        <th>CY</th>
+                        <th>Cl</th>
+                        <th>Cn</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {res.controls.map((c) => (
+                        <tr key={c.kind}>
+                          <td>{t[c.kind]}</td>
+                          {[c.cl, c.cm, c.cy, c.cRoll, c.cn].map((v, k) => (
+                            <td key={k}>{Math.abs(v) < 5e-6 ? "0" : num(v, 5)}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+            <div class="btnrow">
+              <button class="plain" onClick={exportCsv}>
+                {t.exportCsv}
+              </button>
+            </div>
             <div class="grid2">
               <Plot title={t.cmAlphaTitle} height={240} xLabel="α [°]" yLabel="Cm" series={[{ x: aspan, y: [0, 0], color: "var(--rule)", width: 1 }, { x: pts.map((p) => p.alpha), y: pts.map((p) => p.cm), color: "var(--data)", markers: true }]} />
               <Plot title="CL – α" height={240} xLabel="α [°]" yLabel="CL" series={[{ x: pts.map((p) => p.alpha), y: pts.map((p) => p.cl), color: "var(--data)", markers: true }]} />
               <Plot title={t.surfaceContrib} height={240} xLabel="α [°]" yLabel="CL" series={surfSeries} />
-              <Plot title="CL – CDi" height={240} xLabel="CDi" yLabel="CL" series={[{ x: pts.map((p) => p.cdi), y: pts.map((p) => p.cl), color: "var(--data)", markers: true }]} />
+              <Plot title={hasCd ? "CL – CD" : "CL – CDi"} height={240} xLabel={hasCd ? "CD" : "CDi"} yLabel="CL" series={[{ x: pts.map((p) => p.cd ?? p.cdi), y: pts.map((p) => p.cl), color: "var(--data)", markers: true }]} />
+              {hasCd && <Plot title="L/D – α" height={240} xLabel="α [°]" yLabel="L/D" series={[{ x: pts.map((p) => p.alpha), y: pts.map((p) => p.cl / (p.cd ?? 1)), color: "var(--data)", markers: true }]} />}
             </div>
           </>
         )}

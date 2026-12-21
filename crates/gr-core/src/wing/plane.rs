@@ -19,6 +19,41 @@ pub enum Kind {
     Fin,
 }
 
+/// Firar kenarı kumanda yüzeyi. İşaretler: irtifa dümeni/flap firar kenarı
+/// aşağı pozitif; kanatçık pozitif → sağa yuvarlanma (sağ yukarı, sol aşağı);
+/// istikamet dümeni firar kenarı sola pozitif (Y > 0, Cn < 0).
+#[derive(Debug, Clone, Copy)]
+pub struct Control {
+    pub surface: usize,
+    /// Menteşe konumu x/c
+    pub hinge: f64,
+    /// Yarı açıklık (dikey kuyrukta yükseklik) kesirleri
+    pub eta0: f64,
+    pub eta1: f64,
+    pub antisymmetric: bool,
+}
+
+/// Uçuş durumu; hızlar boyutsuz: p·b/2V, q·c/2V, r·b/2V (gövde eksenleri).
+#[derive(Debug, Clone, Default)]
+pub struct State {
+    pub alpha_deg: f64,
+    pub beta_deg: f64,
+    pub p: f64,
+    pub q: f64,
+    pub r: f64,
+    /// Kumanda sapmaları [°], `Plane::controls` sırasında
+    pub deflections: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Strip {
+    pub surface: usize,
+    pub s: f64,
+    pub chord: f64,
+    pub width: f64,
+    pub cl: f64,
+}
+
 #[derive(Debug, Clone)]
 pub struct Surface {
     pub name: String,
@@ -56,6 +91,11 @@ pub struct Plane {
     owner: Vec<usize>,
     patches: Vec<Patch>,
     lu: Lu,
+    /// Panellerin geriye bakan veter yönü teğeti
+    tangent: Vec<V3>,
+    controls: Vec<Control>,
+    /// Kumanda başına, panel başına işaretli örtme oranı
+    weights: Vec<Vec<f64>>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +115,7 @@ pub struct PlaneResult {
     pub surface_cm: Vec<f64>,
     /// Panel başına ΔCp (3B görünüm)
     pub dcp: Vec<f64>,
+    pub strips: Vec<Strip>,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +129,35 @@ pub struct Stability {
     pub cy_beta: f64,
     pub cl_beta: f64,
     pub cn_beta: f64,
+}
+
+/// Veter panellerinin kumanda ağırlıkları. Menteşenin gerisindeki paneller 1;
+/// menteşenin böldüğü panelin ağırlığı, aynı ağın 2B ayrık çözümü ince profil
+/// kuramının etkinliğini τ = (θ + sin θ)/π, cos θ = 2·x_h − 1 tam verecek
+/// biçimde seçilir (düz veter oranı 10 panelde ~%6 düşük kalıyor).
+fn hinge_weights(nc: usize, hinge: f64) -> Vec<f64> {
+    let x: Vec<f64> = (0..=nc).map(|k| 0.5 * (1.0 - (PI * k as f64 / nc as f64).cos())).collect();
+    let split = (0..nc).find(|&i| x[i + 1] > hinge).unwrap_or(nc - 1);
+    let mut w: Vec<f64> = (0..nc).map(|i| if i > split { 1.0 } else { 0.0 }).collect();
+    // Eşlenik çözüm: Aᵀ y = 1 → ∂Cl/∂W_i ∝ y_i
+    let mut at = vec![0.0; nc * nc];
+    for i in 0..nc {
+        let xc = x[i] + 0.75 * (x[i + 1] - x[i]);
+        for j in 0..nc {
+            at[j * nc + i] = 1.0 / (xc - x[j] - 0.25 * (x[j + 1] - x[j]));
+        }
+    }
+    let th = (2.0 * hinge - 1.0).clamp(-1.0, 1.0).acos();
+    let tau = (th + th.sin()) / PI;
+    w[split] = match Lu::factor(at, nc) {
+        Some(lu) => {
+            let y = lu.solve(vec![1.0; nc]);
+            let (tot, aft): (f64, f64) = (y.iter().sum(), y[split + 1..].iter().sum());
+            (tau * tot - aft) / y[split]
+        }
+        None => (x[split + 1] - hinge) / (x[split + 1] - x[split]),
+    };
+    w
 }
 
 fn rot_y(p: V3, a: f64) -> V3 {
@@ -238,7 +308,37 @@ impl Plane {
         }
         let lu = Lu::factor(a, np)?;
         let x_ref = reference.mac_x_le + 0.25 * reference.mac;
-        Some(Plane { surfaces, reference, x_ref, ring, ctrl, normal, area, te_flag, owner, patches, lu })
+        let tangent = ring
+            .iter()
+            .map(|r: &[V3; 4]| {
+                let t = sub(add(r[3], r[2]), add(r[0], r[1]));
+                scale(t, 1.0 / norm(t).max(1e-300))
+            })
+            .collect();
+        Some(Plane { surfaces, reference, x_ref, ring, ctrl, normal, area, te_flag, owner, patches, lu, tangent, controls: vec![], weights: vec![] })
+    }
+
+    /// Kumanda yüzeyi ekler. AVL'deki gibi geometri değişmez, menteşenin
+    /// gerisindeki panellerin normali döndürülür; menteşenin böldüğü panel
+    /// örtme oranıyla ağırlıklanır. Etki matrisi aynı kalır.
+    pub fn add_control(&mut self, c: Control) {
+        let mut w = vec![0.0; self.ring.len()];
+        let pa = &self.patches[c.surface];
+        let overlap = |a: f64, b: f64, lo: f64, hi: f64| ((b.min(hi) - a.max(lo)) / (b - a)).clamp(0.0, 1.0);
+        let chord_w = hinge_weights(pa.nc, c.hinge);
+        for i in 0..pa.nc {
+            let wc = chord_w[i];
+            for j in 0..pa.ns {
+                let (a, b) = (pa.s_local[j] / pa.semi, pa.s_local[j + 1] / pa.semi);
+                let (lo, hi) = (a.abs().min(b.abs()), a.abs().max(b.abs()));
+                // Kanatçıkta sağ taraf firar kenarı yukarı; dikey kuyrukta yerel
+                // "aşağı" +y olduğundan firar kenarı sola için işaret ters
+                let sign = if !pa.symmetric || (c.antisymmetric && a + b > 0.0) { -1.0 } else { 1.0 };
+                w[pa.start + i * pa.ns + j] = sign * wc * overlap(lo, hi, c.eta0, c.eta1);
+            }
+        }
+        self.controls.push(c);
+        self.weights.push(w);
     }
 
     pub fn panel_count(&self) -> usize {
@@ -252,10 +352,35 @@ impl Plane {
     }
 
     pub fn solve(&self, alpha_deg: f64, beta_deg: f64) -> PlaneResult {
+        self.solve_state(&State { alpha_deg, beta_deg, ..Default::default() })
+    }
+
+    pub fn solve_state(&self, st: &State) -> PlaneResult {
+        let (alpha_deg, beta_deg) = (st.alpha_deg, st.beta_deg);
         let a = alpha_deg.to_radians();
         let b = beta_deg.to_radians();
         let vinf = [a.cos() * b.cos(), -b.sin(), a.sin() * b.cos()];
-        let rhs: Vec<f64> = self.normal.iter().map(|n| -dot(vinf, *n)).collect();
+        // Gövde (x ileri, z aşağı) → geometri (x geri, z yukarı): (−p, q, −r).
+        // Noktadaki hava hızı: V∞ − ω × (r − r_cg)
+        let om = [-2.0 * st.p / self.reference.span, 2.0 * st.q / self.reference.mac, -2.0 * st.r / self.reference.span];
+        let onset = |p: V3| sub(vinf, cross(om, [p[0] - self.x_ref, p[1], p[2]]));
+        let lateral = beta_deg != 0.0
+            || st.p != 0.0
+            || st.r != 0.0
+            || self.controls.iter().zip(&st.deflections).any(|(c, d)| *d != 0.0 && (c.antisymmetric || !self.patches[c.surface].symmetric));
+        let rhs: Vec<f64> = (0..self.normal.len())
+            .map(|k| {
+                let mut n = self.normal[k];
+                for (w, d) in self.weights.iter().zip(&st.deflections) {
+                    if w[k] != 0.0 && *d != 0.0 {
+                        let (sd, cd) = (d.to_radians() * w[k].signum()).sin_cos();
+                        let t = add(scale(self.normal[k], cd - 1.0), scale(self.tangent[k], sd));
+                        n = add(n, scale(t, w[k].abs()));
+                    }
+                }
+                -dot(onset(self.ctrl[k]), n)
+            })
+            .collect();
         let g = self.lu.solve(rhs);
         let np = g.len();
         let lift_dir = [-a.sin(), 0.0, a.cos()];
@@ -273,26 +398,38 @@ impl Plane {
             }
             v
         };
+        let mut strips = vec![];
         for pa in &self.patches {
+            let mut sf = vec![[0.0; 3]; pa.ns];
             for i in 0..pa.nc {
                 for j in 0..pa.ns {
                     let k = pa.start + i * pa.ns + j;
                     let gnet = g[k] - if i > 0 { g[k - pa.ns] } else { 0.0 };
                     let [a0, a1, _, _] = self.ring[k];
                     let l = sub(a1, a0);
-                    let f = scale(cross(vinf, l), gnet);
                     let mid = scale(add(a0, a1), 0.5);
+                    let v0 = onset(mid);
+                    let f = scale(cross(v0, l), gnet);
+                    sf[j] = add(sf[j], f);
                     let rr = [mid[0] - self.x_ref, mid[1], mid[2]];
                     surf_l[self.owner[k]] += dot(f, lift_dir);
                     surf_m[self.owner[k]] += cross(rr, f)[1];
-                    // Yan-yön: β ≠ 0 ise yakın alan (yerel toplam hız) kuvveti
-                    let fl = if beta_deg != 0.0 { scale(cross(add(vinf, induced(mid)), l), gnet) } else { f };
+                    // Yan-yön: simetri bozulmuşsa yakın alan (yerel toplam hız) kuvveti
+                    let fl = if lateral { scale(cross(add(v0, induced(mid)), l), gnet) } else { f };
                     let mm = cross(rr, fl);
                     mom[0] += mm[0];
                     mom[2] += mm[2];
                     fside += fl[1];
                     dcp[k] = dot(f, self.normal[k]) / (0.5 * self.area[k]);
                 }
+            }
+            // Şerit cl'si: çeyrek veter yöresindeki normal doğrultusunda
+            for j in 0..pa.ns {
+                let area: f64 = (0..pa.nc).map(|i| self.area[pa.start + i * pa.ns + j]).sum();
+                let (c0, c1) = (pa.te[j], pa.te[j + 1]);
+                let width = (c1[1] - c0[1]).hypot(c1[2] - c0[2]).max(1e-12);
+                let n = scale(cross(vinf, sub(c1, c0)), 1.0 / norm(cross(vinf, sub(c1, c0))).max(1e-300));
+                strips.push(Strip { surface: self.owner[pa.start], s: 0.5 * (pa.s_local[j] + pa.s_local[j + 1]), chord: area / width, width, cl: dot(sf[j], n) / (0.5 * area) });
             }
         }
         // Trefftz düzlemi: tüm yüzeylerin iz bacakları birlikte
@@ -355,7 +492,55 @@ impl Plane {
             surface_cl: surf_l.iter().map(|v| v / q_s).collect(),
             surface_cm: surf_m.iter().map(|v| v / (q_s * r.mac)).collect(),
             dcp,
+            strips,
         }
+    }
+
+    /// Profil sürüklemesi (ana kanat alanına göre) ve yerel Cl max'ı aşan
+    /// şerit sayısı. `sets[yüzey][bölüm]`: profil polarları.
+    pub fn profile_drag(&self, r: &PlaneResult, sets: &[Vec<super::polars::PolarSet>], speed: f64, nu: f64) -> (f64, usize) {
+        let (mut d, mut stalled) = (0.0, 0);
+        for q in &r.strips {
+            let st = self.surfaces[q.surface].wing.station(q.s);
+            let re = (speed * q.chord / nu).max(1.0);
+            let t = &sets[q.surface];
+            let c = super::polars::mix(t[st.seg].at_cl(re, q.cl), t[st.seg + 1].at_cl(re, q.cl), st.f);
+            d += c.cd * q.chord * q.width;
+            stalled += (q.cl > c.cl_max) as usize;
+        }
+        (d / self.reference.area, stalled)
+    }
+
+    /// Verilen CL'de Cm = 0: (α, sapma) [°]. Newton; `ctl`: denge kumandası.
+    pub fn trim(&self, cl: f64, ctl: usize) -> Option<(f64, f64)> {
+        let mut defl = vec![0.0; self.controls.len()];
+        let mut al = 0.0;
+        for _ in 0..12 {
+            let f = |al: f64, d: f64| {
+                let mut v = defl.clone();
+                v[ctl] = d;
+                let r = self.solve_state(&State { alpha_deg: al, deflections: v, ..Default::default() });
+                (r.cl - cl, r.cm)
+            };
+            let d = defl[ctl];
+            let (r0, ra, rd) = (f(al, d), f(al + 0.1, d), f(al, d + 0.1));
+            let (a11, a21) = ((ra.0 - r0.0) / 0.1, (ra.1 - r0.1) / 0.1);
+            let (a12, a22) = ((rd.0 - r0.0) / 0.1, (rd.1 - r0.1) / 0.1);
+            let det = a11 * a22 - a12 * a21;
+            if det.abs() < 1e-14 {
+                return None;
+            }
+            let (da, dd) = (-(a22 * r0.0 - a12 * r0.1) / det, -(a11 * r0.1 - a21 * r0.0) / det);
+            al += da;
+            defl[ctl] += dd;
+            if !(al.abs() < 60.0 && defl[ctl].abs() < 90.0) {
+                return None;
+            }
+            if da.abs() + dd.abs() < 1e-9 {
+                return Some((al, defl[ctl]));
+            }
+        }
+        None
     }
 
     /// Statik kararlılık türevleri, α noktasında merkezi farklarla

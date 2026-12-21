@@ -52,7 +52,7 @@ interface WingResult {
   dcp: number[];
 }
 
-const DEFAULT_ROWS: Row[] = [
+export const DEFAULT_ROWS: Row[] = [
   { y: "0", chord: "0.30", offset: "0", dihedral: "3", twist: "0", airfoil: "2412" },
   { y: "0.6", chord: "0.26", offset: "0.02", dihedral: "3", twist: "-1", airfoil: "2412" },
   { y: "1.0", chord: "0.16", offset: "0.08", dihedral: "3", twist: "-2", airfoil: "2412" },
@@ -65,9 +65,7 @@ export const airfoilSpec = (s: string) => {
   return /^\d{4,5}$/.test(v) ? `naca:${v}` : `lib:${v}`;
 };
 
-export function WingWorkspace({ t, onRows }: { t: Strings; onRows?: (rows: Row[]) => void }) {
-  const [rows, setRows] = useState<Row[]>(DEFAULT_ROWS);
-  useEffect(() => onRows?.(rows), [rows]);
+export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; setRows: (v: Row[] | ((r: Row[]) => Row[])) => void }) {
   const [nc, setNc] = useState(16);
   const [nHalf, setNHalf] = useState(20);
   const [aFrom, setAFrom] = useState(-4);

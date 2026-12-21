@@ -283,3 +283,8 @@ table.sections td:last-child { width: 1.5em; }
 
 .btnrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .btnrow .filebtn { display: inline-block; }
+
+table.results { width: 100%; border-collapse: collapse; margin: 4px 0 8px; font-variant-numeric: tabular-nums; }
+table.results th, table.results td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--rule); font-weight: 400; white-space: nowrap; }
+table.results th { color: var(--ink-2); font-size: var(--t-1); }
+table.results th:first-child, table.results td:first-child { text-align: left; }

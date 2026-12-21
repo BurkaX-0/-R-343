@@ -118,3 +118,20 @@ Her faz küçük görevlere bölünür → önce test → kod → doğrulama →
 - Doğrulama (AeroSandbox 4.2.10 VLM): CL %0,15, CDi %2,7, CLα %0,1, nötr nokta MAC'ın %0,5'i, CYβ %0,2, Clβ %3,8, Cnβ %2,4
 - Denge açısı/CL/hız, statik pay, kararsızlık uyarıları; Uçak sekmesi
 - Sıradaki: kumanda yüzeyleri (irtifa dümeni ile denge), viskoz sürükleme, gövde, dinamik kararlılık modları
+
+### Kaldığımız yer (2026-12-21 gece)
+Bitti ve testli:
+- Kumanda yüzeyleri (irtifa dümeni, kanatçık, istikamet dümeni); etkinlik ince profil kuramıyla %1 içinde
+- Verilen hızda irtifa dümeniyle düz uçuş dengesi
+- Açısal hız türevleri: AeroSandbox ile %3 içinde (ortak referans x = 0)
+- Dinamik modlar: özdeğer çözücü Etkin 747 örneğiyle, fugoid Lanchester bağıntısıyla doğrulandı
+- Uçak sekmesi: bunların arayüzü, uçak kaydet/aç, CSV
+
+AÇIK HATA — ilk iş: Uçak sekmesindeki "Profil sürüklemesini ekle" fazla sürükleme veriyor.
+- Belirti: kanat tek başına CDv ≈ 0,034, α ile değişmiyor (beklenen ≈ 0,01); L/D 5,4 çıkıyor. Seçenek varsayılan olarak kapalı.
+- Kuyruktan değil, kanattan geliyor. 13 m/s, Re ≈ 1,4–2,7·10⁵, NACA 2412.
+- Şüpheli: `PolarTable::at_cl` Cl max'tan geriye monoton bölümü arıyor; düşük Re polarında bir kırık varsa altındaki her Cl o noktanın Cd'sine kenetleniyor. Kanat sekmesi de aynı işlevi kullanıyor, orada da denetlenmeli.
+- Araç: `cargo run --release -p gr-core --example drag_dbg` (polar tabloları)
+- Fugoid sönümü sürüklemeye bağlı: seçenek açıkken fugoid sonucu da güvenilmez.
+
+Sonra: 02 numaralı ekran görüntüsünü yenile, sürükleme için regresyon testi, gövde, ardından Faz 5 (itki)

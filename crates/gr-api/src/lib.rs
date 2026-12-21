@@ -139,8 +139,44 @@ struct SurfaceArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ControlArgs {
+    /// "elevator" | "aileron" | "rudder"
+    kind: String,
+    hinge: f64,
+    #[serde(default)]
+    eta0: f64,
+    eta1: f64,
+    #[serde(default)]
+    deflection: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InertiaArgs {
+    ixx: f64,
+    iyy: f64,
+    izz: f64,
+    #[serde(default)]
+    ixz: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PlaneArgs {
     surfaces: Vec<SurfaceArgs>,
+    #[serde(default)]
+    controls: Vec<ControlArgs>,
+    /// Uçuş hızı [m/s]: dümenle denge, Reynolds ve modlar için
+    #[serde(default = "default_speed")]
+    speed: f64,
+    /// Profil sürüklemesi (viskoz polarlar) eklensin mi
+    #[serde(default)]
+    viscous: bool,
+    #[serde(default = "default_ncrit")]
+    ncrit: f64,
+    /// Verilmezse kütle ve boyutlardan kestirilir
+    #[serde(default)]
+    inertia: Option<InertiaArgs>,
     #[serde(default = "default_nc")]
     nc: usize,
     #[serde(default = "default_nhalf")]
@@ -487,7 +523,8 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             })
         }
         "plane_solve" => {
-            use gr_core::wing::plane::{Kind, Plane, Surface};
+            use gr_core::wing::dynamics;
+            use gr_core::wing::plane::{Control, Kind, Plane, State, Surface};
             use gr_core::wing::{Section, Wing};
             let a: PlaneArgs = args(input)?;
             if a.surfaces.is_empty() || a.surfaces.len() > 8 || a.alphas.len() > 100 {
@@ -530,11 +567,58 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 return Err("sideslip out of range (±30°)".into());
             }
             let mut p = Plane::new(surfaces, nc, nh).ok_or("singular VLM system (check geometry: overlapping surfaces?)")?;
+            let (mut defl, mut kinds): (Vec<f64>, Vec<String>) = (vec![], vec![]);
             if let Some(x) = a.x_ref {
                 p.x_ref = x;
             }
-            let rho = isa_with_offset(a.altitude, 0.0).map_err(|_| "altitude out of range".to_string())?.density;
+            if !(a.speed.is_finite() && a.speed > 0.0 && a.speed < 300.0) {
+                return Err("speed out of range (0–300 m/s)".into());
+            }
+            let atm = isa_with_offset(a.altitude, 0.0).map_err(|_| "altitude out of range".to_string())?;
+            let (rho, nu) = (atm.density, atm.kinematic_viscosity);
             let area = p.reference.area;
+            let mut elevator = None;
+            for c in &a.controls {
+                if !(c.hinge > 0.05 && c.hinge < 0.98 && c.eta0 >= 0.0 && c.eta1 <= 1.0 && c.eta0 < c.eta1 && c.deflection.abs() <= 40.0) {
+                    return Err("control surface out of range (hinge 0.05–0.98, span 0–1, deflection ±40°)".into());
+                }
+                let find = |k: &str| a.surfaces.iter().position(|s| s.kind == k);
+                let surface = match c.kind.as_str() {
+                    "elevator" => find("htail"),
+                    "aileron" => Some(0),
+                    "rudder" => find("fin"),
+                    _ => return Err(format!("unknown control: {}", c.kind)),
+                };
+                let Some(surface) = surface else { continue };
+                if c.kind == "elevator" {
+                    elevator = Some(defl.len());
+                }
+                p.add_control(Control { surface, hinge: c.hinge, eta0: c.eta0, eta1: c.eta1, antisymmetric: c.kind == "aileron" });
+                defl.push(c.deflection);
+                kinds.push(c.kind.clone());
+            }
+            let mut warnings: Vec<&str> = Vec::new();
+            // Profil polarları (yüzey × bölüm)
+            let mut sets = Vec::new();
+            if a.viscous {
+                let mut base = ViscousOptions::new(1e6);
+                base.ncrit = a.ncrit.clamp(0.5, 20.0);
+                base.cffac = CFFAC_CALIBRATED;
+                let mach = a.speed / atm.speed_of_sound;
+                base.mach = if mach > 0.1 { mach.min(0.7) } else { 0.0 };
+                for (s, sa) in p.surfaces.iter().zip(&a.surfaces) {
+                    let ch: Vec<f64> = s.wing.sections.iter().map(|s| s.chord).filter(|&c| c > 0.0).collect();
+                    let (lo, hi) = (ch.iter().cloned().fold(f64::INFINITY, f64::min), ch.iter().cloned().fold(0.0, f64::max));
+                    let res = re_grid(a.speed * lo / nu, a.speed * hi / nu);
+                    let mut v = Vec::new();
+                    for (sec, t) in s.wing.sections.iter().zip(&sa.sections) {
+                        let af = sec.airfoil.as_ref().ok_or("profile drag needs an airfoil in every section")?;
+                        v.push(polar_set(t.airfoil.trim(), af, &res, &base)?);
+                    }
+                    sets.push(v);
+                }
+            }
+            let drag = |r: &gr_core::wing::plane::PlaneResult| if a.viscous { let (d, n) = p.profile_drag(r, &sets, a.speed, nu); (Some(d), n) } else { (None, 0) };
             let level_speed = |cl: f64| -> Value {
                 match a.mass {
                     Some(m) if m > 0.0 && cl > 1e-6 => json!((2.0 * m * 9.80665 / (rho * area * cl)).sqrt()),
@@ -543,27 +627,114 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             };
             let alphas = if a.alphas.is_empty() { vec![0.0, 2.0, 4.0, 6.0, 8.0] } else { a.alphas.clone() };
             let fin = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
-            let res: Vec<_> = alphas.iter().map(|&al| p.solve(al, a.beta)).collect();
+            let at_state = |al: f64, beta: f64| p.solve_state(&State { alpha_deg: al, beta_deg: beta, deflections: defl.clone(), ..Default::default() });
+            let res: Vec<_> = alphas.iter().map(|&al| at_state(al, a.beta)).collect();
             let points: Vec<Value> = res
                 .iter()
-                .map(|r| json!({"alpha": r.alpha_deg, "cl": r.cl, "cdi": r.cdi, "cm": r.cm, "cy": r.cy, "cRoll": r.c_roll, "cn": r.cn,
-                    "e": fin(r.e), "surfCl": r.surface_cl, "surfCm": r.surface_cm, "speed": level_speed(r.cl)}))
+                .map(|r| {
+                    let (cdv, stalled) = drag(r);
+                    json!({"alpha": r.alpha_deg, "cl": r.cl, "cdi": r.cdi, "cdv": cdv, "cd": cdv.map(|d| d + r.cdi), "stalled": stalled,
+                    "cm": r.cm, "cy": r.cy, "cRoll": r.c_roll, "cn": r.cn,
+                    "e": fin(r.e), "surfCl": r.surface_cl, "surfCm": r.surface_cm, "speed": level_speed(r.cl)})
+                })
                 .collect();
             // Denge (Cm = 0): VLM doğrusal → iki nokta yeter; β = 0'da
-            let r0 = p.solve(0.0, 0.0);
+            let r0 = at_state(0.0, 0.0);
             let st = p.stability(0.0);
             let trim = if st.cm_alpha.abs() > 1e-9 {
                 // Cm(α) = Cm(0) + Cmα·α (Cmα 1/rad)
                 let at = (-r0.cm / st.cm_alpha).to_degrees();
-                let rt = p.solve(at, 0.0);
+                let rt = at_state(at, 0.0);
                 if at.abs() <= 25.0 { json!({"alpha": at, "cl": rt.cl, "cdi": rt.cdi, "speed": level_speed(rt.cl)}) } else { Value::Null }
             } else {
                 Value::Null
             };
             let sa = a.span_alpha.unwrap_or(alphas[alphas.len() / 2]);
-            let rs = p.solve(sa, a.beta);
+            let rs = at_state(sa, a.beta);
             let quads: Vec<Value> = p.panel_quads().iter().zip(&rs.dcp).map(|(q, d)| json!({"p": q, "dcp": d})).collect();
-            let mut warnings: Vec<&str> = Vec::new();
+            // Verilen hızda düz uçuş: irtifa dümeniyle (α, δe)
+            let mass = a.mass.filter(|m| *m > 0.0 && m.is_finite());
+            let qs = 0.5 * rho * a.speed * a.speed * area;
+            let mut level = Value::Null;
+            // Modların alınacağı denge: önce dümenle, yoksa sabit geometri
+            let mut op: Option<(State, f64)> = None;
+            if let (Some(m), Some(k)) = (mass, elevator) {
+                let cl = m * 9.80665 / qs;
+                let trimmed = {
+                    // Diğer kumandalar 0: simetrik uçuş
+                    p.trim(cl, k)
+                };
+                match trimmed {
+                    Some((al, de)) if al.abs() < 25.0 && de.abs() < 35.0 => {
+                        let mut d = vec![0.0; defl.len()];
+                        d[k] = de;
+                        let s = State { alpha_deg: al, deflections: d, ..Default::default() };
+                        let r = p.solve_state(&s);
+                        let (cdv, stalled) = drag(&r);
+                        let cd = r.cdi + cdv.unwrap_or(0.0);
+                        level = json!({"speed": a.speed, "alpha": al, "elevator": de, "cl": cl, "cdi": r.cdi, "cdv": cdv, "stalled": stalled,
+                            "ld": cl / cd, "drag": qs * cd, "power": qs * cd * a.speed});
+                        if stalled > 0 {
+                            warnings.push("trim_stalled");
+                        }
+                        op = Some((s, a.speed));
+                    }
+                    _ => warnings.push("no_elevator_trim"),
+                }
+            } else if let (Some(v), Some(al)) = (trim["speed"].as_f64(), trim["alpha"].as_f64()) {
+                op = Some((State { alpha_deg: al, deflections: vec![0.0; defl.len()], ..Default::default() }, v));
+            }
+            let mut dynamics_out = Value::Null;
+            if let (Some(m), Some((s, v))) = (mass, &op) {
+                let rf = &p.reference;
+                let est = a.inertia.is_none();
+                let i = match &a.inertia {
+                    Some(i) => dynamics::Inertia { mass: m, ixx: i.ixx, iyy: i.iyy, izz: i.izz, ixz: i.ixz },
+                    None => {
+                        // Raymer, tek motorlu pervaneli: R̄x 0.25, R̄y 0.38, R̄z 0.39
+                        let quads = p.panel_quads();
+                        let xs = quads.iter().flatten().map(|q| q[0]);
+                        let len = xs.clone().fold(f64::MIN, f64::max) - xs.fold(f64::MAX, f64::min);
+                        let i = |d: f64, r: f64| m * (d * r / 2.0).powi(2);
+                        dynamics::Inertia { mass: m, ixx: i(rf.span, 0.25), iyy: i(len, 0.38), izz: i(0.5 * (rf.span + len), 0.39), ixz: 0.0 }
+                    }
+                };
+                if !(i.ixx > 0.0 && i.iyy > 0.0 && i.izz > 0.0 && i.ixx * i.izz > i.ixz * i.ixz) {
+                    return Err("moments of inertia must be positive".into());
+                }
+                let d = dynamics::derivatives(&p, s, |r| r.cdi + drag(r).0.unwrap_or(0.0));
+                let (lon, lat) = dynamics::matrices(&d, &i, s.alpha_deg.to_radians(), *v, rho, rf.area, rf.span, rf.mac);
+                let out = |md: Vec<dynamics::Mode>| -> Vec<Value> {
+                    md.iter()
+                        .map(|q| {
+                            let wn = q.re.hypot(q.im);
+                            json!({"name": q.name, "re": q.re, "im": q.im, "freq": if q.im > 0.0 { json!(q.im / std::f64::consts::TAU) } else { Value::Null },
+                                "zeta": if q.im > 0.0 { json!(-q.re / wn) } else { Value::Null },
+                                // Yarıya inme (kararsızsa iki katına çıkma) süresi
+                                "tHalf": if q.re.abs() > 1e-9 { json!(std::f64::consts::LN_2 / q.re.abs()) } else { Value::Null }})
+                        })
+                        .collect()
+                };
+                dynamics_out = json!({"speed": v, "alpha": s.alpha_deg, "inertiaEstimated": est,
+                    "inertia": {"ixx": i.ixx, "iyy": i.iyy, "izz": i.izz, "ixz": i.ixz},
+                    "longitudinal": out(dynamics::modes(&lon, true)), "lateral": out(dynamics::modes(&lat, false)),
+                    "derivatives": {"clQ": d.cl_q, "cmQ": d.cm_q, "cyP": d.lat[0][1], "clP": d.lat[1][1], "cnP": d.lat[2][1],
+                        "cyR": d.lat[0][2], "clR": d.lat[1][2], "cnR": d.lat[2][2]}});
+            }
+            // Kumanda etkinlikleri, derece başına
+            let ctl: Vec<Value> = kinds
+                .iter()
+                .enumerate()
+                .map(|(k, n)| {
+                    let f = |x: f64| {
+                        let mut d = vec![0.0; kinds.len()];
+                        d[k] = x;
+                        p.solve_state(&State { deflections: d, ..Default::default() })
+                    };
+                    let (u, w) = (f(1.0), f(-1.0));
+                    json!({"kind": n, "cl": (u.cl - w.cl) / 2.0, "cm": (u.cm - w.cm) / 2.0, "cy": (u.cy - w.cy) / 2.0, "cRoll": (u.c_roll - w.c_roll) / 2.0, "cn": (u.cn - w.cn) / 2.0})
+                })
+                .collect();
             if st.static_margin < 0.0 {
                 warnings.push("statically_unstable");
             }
@@ -578,7 +749,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 "points": points,
                 "stability": {"clAlpha": st.cl_alpha, "cmAlpha": st.cm_alpha, "xNp": st.x_np, "staticMargin": st.static_margin,
                     "cyBeta": st.cy_beta, "clBeta": st.cl_beta, "cnBeta": st.cn_beta},
-                "trim": trim,
+                "trim": trim, "level": level, "dynamics": dynamics_out, "controls": ctl,
                 "view": {"alpha": sa, "quads": quads},
                 "warnings": warnings,
             }))
@@ -914,6 +1085,17 @@ mod tests {
         let at = t["alpha"].as_f64().unwrap();
         assert!(at > 0.0 && at < 10.0 && t["speed"].as_f64().unwrap() > 5.0, "{t}");
         assert_eq!(p["surfaces"].as_array().unwrap().len(), 3);
+        let p = dispatch("plane_solve", json!({"surfaces": [
+            {"kind": "wing", "sections": rect(1.0, 0.25)},
+            {"kind": "htail", "sections": rect(0.3, 0.15), "x": 0.9, "z": 0.1},
+            {"kind": "fin", "sections": rect(0.2, 0.15), "x": 0.9, "z": 0.1}],
+            "controls": [{"kind": "elevator", "hinge": 0.7, "eta1": 1.0}, {"kind": "aileron", "hinge": 0.75, "eta0": 0.5, "eta1": 0.95}, {"kind": "rudder", "hinge": 0.6, "eta1": 1.0}],
+            "xRef": 0.08, "alphas": [0.0, 4.0], "mass": 1.5, "speed": 13.0, "nc": 8, "nHalf": 14})).unwrap();
+        assert!(p["level"]["elevator"].as_f64().unwrap() < 0.0, "{}", p["level"]);
+        assert_eq!(p["controls"].as_array().unwrap().len(), 3);
+        let names: Vec<_> = p["dynamics"]["longitudinal"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["short_period", "phugoid"], "{}", p["dynamics"]);
+        assert!(p["dynamics"]["lateral"].as_array().unwrap().iter().any(|m| m["name"] == "dutch_roll"));
         assert!(dispatch("plane_solve", json!({"surfaces": [{"kind": "fin", "sections": rect(0.2, 0.15)}]})).is_err());
     }
 

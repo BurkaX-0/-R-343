@@ -1,6 +1,7 @@
 //! Kanat geometrisi (XFLR5 tanımına yakın): yarı kanat bölümleri, simetrik.
 //! Eksenler: x akış yönünde (geriye), y sağ kanat, z yukarı.
 
+pub mod dynamics;
 pub mod llt;
 pub mod plane;
 pub mod polars;
