@@ -87,18 +87,72 @@ impl Assembly {
         };
 
         let mut asm = Assembly { x, y, n, len, tx, ty, xm, ym, nx, ny, te, lu: Lu { a: vec![], piv: vec![], n: 0 } };
+        // Akım fonksiyonu (Dirichlet) formülasyonu, Drela (1989):
+        // her düğümde ψ = ψ₀; bilinmeyenler γ₀…γₙ ve ψ₀; Kutta γ₀ + γₙ = 0.
+        // Sivri firar kenarında çakışan uç düğümün denklemi yerine ortalama
+        // γ'nın düzgünlük (ekstrapolasyon) koşulu konur.
+        let m = n + 2;
         let mut a = vec![0.0; m * m];
-        for i in 0..n {
-            let v = asm.vortex_unit_velocity(asm.xm[i], asm.ym[i], Some(i));
-            for (k, (vx, vy)) in v.into_iter().enumerate() {
-                a[i * m + k] = vx * asm.nx[i] + vy * asm.ny[i];
+        for i in 0..=n {
+            let row = asm.vortex_unit_psi(asm.x[i], asm.y[i]);
+            for (k, v) in row.into_iter().enumerate() {
+                a[i * m + k] = v;
             }
+            a[i * m + n + 1] = -1.0;
+        }
+        if asm.is_sharp() {
+            let r = n * m;
+            for c in 0..m {
+                a[r + c] = 0.0;
+            }
+            // (γ₀ − 2γ₁ + γ₂) − (γₙ − 2γₙ₋₁ + γₙ₋₂) = 0
+            a[r] = 1.0;
+            a[r + 1] = -2.0;
+            a[r + 2] = 1.0;
+            a[r + n] = -1.0;
+            a[r + n - 1] = 2.0;
+            a[r + n - 2] = -1.0;
         }
         // Kutta koşulu
-        a[n * m] = 1.0;
-        a[n * m + n] = 1.0;
+        a[(n + 1) * m] = 1.0;
+        a[(n + 1) * m + n] = 1.0;
         asm.lu = Lu::factor(a, m).ok_or(SolveError::Singular)?;
         Ok(asm)
+    }
+
+    pub fn is_sharp(&self) -> bool {
+        self.te.is_none()
+    }
+
+    /// Düğüm satırları için sağ taraf vektörü (n+2): her düğümde −f(i),
+    /// sivri TE ekstrapolasyon satırı ve Kutta satırı sıfır.
+    pub fn rhs(&self, f: impl Fn(usize) -> f64) -> Vec<f64> {
+        let n = self.n;
+        let mut b: Vec<f64> = (0..=n).map(|i| -f(i)).collect();
+        if self.is_sharp() {
+            b[n] = 0.0;
+        }
+        b.push(0.0);
+        b
+    }
+
+    /// (px, py) noktasında, her düğümdeki birim γ'nın akım fonksiyonu (n+1)
+    pub fn vortex_unit_psi(&self, px: f64, py: f64) -> Vec<f64> {
+        let n = self.n;
+        let mut v = vec![0.0; n + 1];
+        for j in 0..n {
+            let (pa, pb, _) = psi_panel(px - self.x[j], py - self.y[j], self.tx[j], self.ty[j], self.len[j]);
+            v[j] += pa;
+            v[j + 1] += pb;
+        }
+        if let Some((scs, sds, ttx, tty, h)) = self.te {
+            let (pa, pb, ps) = psi_panel(px - self.x[n], py - self.y[n], ttx, tty, h);
+            // düzgün vorteks: pa + pb; düzgün kaynak: ps
+            let c = 0.5 * (scs * ps - sds * (pa + pb));
+            v[0] += c;
+            v[n] -= c;
+        }
+        v
     }
 
     /// (px, py) noktasında, her düğümdeki birim γ'nın oluşturduğu hız
@@ -132,6 +186,45 @@ impl Assembly {
         }
         v
     }
+}
+
+/// Panelin akım fonksiyonu etkileri, (px, py) panel başlangıcına göre:
+/// (doğrusal vorteks γ_a payı, γ_b payı, birim düzgün kaynak).
+/// ψ_γ = (1/2π)∫γ ln r ds,  ψ_σ = (1/2π)∫σ θ ds,  θ = atan2(z, x − s).
+/// Panel çizgisi üzerindeki noktalar gövde içi taraftan (z → +0) alınır.
+/// Kaynak akım fonksiyonu çok değerlidir; dal kesiği her elemanın dış normali
+/// yönündedir, böylece (içbükey yüzeylerde de) başka yüzey düğümlerinden geçmez.
+pub(crate) fn psi_panel(dx: f64, dy: f64, tx: f64, ty: f64, l: f64) -> (f64, f64, f64) {
+    psi_panel_cut(dx, dy, tx, ty, l, false)
+}
+
+/// `forward_cut`: kaynak açısının dal kesiği panelin ileri (+t) ışınında.
+/// İz panellerinde kullanılır: geri ışın firar kenarı düğümlerinin arasından
+/// geçip üst/alt TE düğümleri arasında sahte ψ sıçraması yaratır.
+pub(crate) fn psi_panel_cut(dx: f64, dy: f64, tx: f64, ty: f64, l: f64, forward_cut: bool) -> (f64, f64, f64) {
+    let px = dx * tx + dy * ty;
+    let mut pz = -dx * ty + dy * tx;
+    if pz.abs() < 1e-12 * l {
+        pz = 0.0; // +0: iç taraf limiti
+    }
+    let r1s = px * px + pz * pz;
+    let r2s = (px - l) * (px - l) + pz * pz;
+    let ln1 = if r1s > 0.0 { 0.5 * r1s.ln() } else { 0.0 };
+    let ln2 = if r2s > 0.0 { 0.5 * r2s.ln() } else { 0.0 };
+    // Dal kesiği: profil panellerinde dış normal yönünde (z < 0, u = 0):
+    // θ = π/2 − atan2(u, z); iz panellerinde ileri (+t) yönde.
+    // İki tanım da atan2(z, u) ile aynı türevi verir (hız değişmez).
+    let ang = |u: f64| if forward_cut { (-pz).atan2(-u) } else { 0.5 * PI - u.atan2(pz) };
+    let th1 = ang(px);
+    let th2 = ang(px - l);
+    // ∫₀ᴸ ln r ds ve ∫₀ᴸ s ln r ds
+    let p0 = px * ln1 - (px - l) * ln2 - l + pz * (th2 - th1);
+    let g = |rs: f64, ln: f64, u: f64| 0.5 * rs * ln - 0.25 * u * u;
+    let p1 = px * p0 - (g(r1s, ln1, px) - g(r2s, ln2, px - l));
+    // ∫₀ᴸ θ ds
+    let q0 = px * th1 - (px - l) * th2 + pz * (ln1 - ln2);
+    let k = 1.0 / (2.0 * PI);
+    (k * (p0 - p1 / l), k * (p1 / l), k * q0)
 }
 
 /// Düzgün dağılımlı birim kaynak paneli: yerel (u, w) hızı.
@@ -173,13 +266,11 @@ impl PanelSolver {
     pub fn new(airfoil: &Airfoil) -> Result<Self, SolveError> {
         let asm = Assembly::new(airfoil)?;
         let n = asm.n;
-        let rhs = |vx: f64, vy: f64| {
-            let mut b: Vec<f64> = (0..n).map(|i| -(vx * asm.nx[i] + vy * asm.ny[i])).collect();
-            b.push(0.0);
-            b
-        };
-        let gamma0 = asm.lu.solve(rhs(1.0, 0.0));
-        let gamma90 = asm.lu.solve(rhs(0.0, 1.0));
+        // serbest akım akım fonksiyonu: ψ∞ = V∞·(y cosα − x sinα)
+        let mut gamma0 = asm.lu.solve(asm.rhs(|i| asm.y[i]));
+        let mut gamma90 = asm.lu.solve(asm.rhs(|i| -asm.x[i]));
+        gamma0.truncate(n + 1);
+        gamma90.truncate(n + 1);
         Ok(PanelSolver { x: asm.x, y: asm.y, gamma0, gamma90 })
     }
 
@@ -339,6 +430,8 @@ mod tests {
         let xs: Vec<f64> = x.iter().map(|v| (v - xmin) / c).collect();
         let ys: Vec<f64> = y.iter().map(|v| v / c).collect();
         // Sivri firar kenarı çakışan nokta olarak tekrar eder; son noktayı ilkine eşitle
+        // Noktalar alt yüzeyden başlıyor (saat yönü); Airfoil::new Selig
+        // düzenine çevirir.
         let foil = Airfoil::new("Joukowski", xs, ys).unwrap();
         let s = PanelSolver::new(&foil).unwrap();
         for alpha in [0.0_f64, 4.0, 8.0] {

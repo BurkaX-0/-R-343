@@ -10,7 +10,7 @@
 //! Ayrıklaştırma bu projeye özgüdür (yamuk kuralı, logaritmik biçim);
 //! XFOIL kodu kullanılmamıştır.
 
-use super::panel::{source_velocity, Assembly, Lu, SolveError};
+use super::panel::{psi_panel_cut, source_velocity, Assembly, Lu, SolveError};
 use super::Airfoil;
 use crate::bl::closure::*;
 
@@ -212,6 +212,9 @@ fn interp_st(a: &St, b: &St, f: f64) -> St {
     St { th: a.th + f * (b.th - a.th), m: dstar * ue, z: 0.0, ue, xi: a.xi + f * (b.xi - a.xi), x: a.x + f * (b.x - a.x) }
 }
 
+/// Başlangıç tahmininde ters mod yürütme (deneysel)
+const INVERSE_INIT: bool = false;
+
 /// Durma noktasından sonra geri Euler kullanılan aralık sayısı
 const NEAR_STAG_BACKWARD: usize = 6;
 
@@ -356,7 +359,10 @@ pub fn solve_viscous(airfoil: &Airfoil, alpha_deg: f64, opts: &ViscousOptions) -
 
 /// Tek açı, yakınsamazsa sürekli başlatma stratejileriyle
 pub fn solve_viscous_robust(airfoil: &Airfoil, alpha_deg: f64, opts: &ViscousOptions) -> Result<ViscousResult, ViscousError> {
-    solve_polar(airfoil, &[alpha_deg], opts).pop().unwrap()
+    // Komşu açılarla birlikte çöz: düzgünlük denetimi yanlış çözüm dalını
+    // yakalayabilsin (tek nokta tek başına doğrulanamaz).
+    let al = [alpha_deg - 1.0, alpha_deg, alpha_deg + 1.0];
+    solve_polar(airfoil, &al, opts).swap_remove(1)
 }
 
 /// Polar taraması: α = 0'a en yakın açıdan başlayıp iki yöne ilerler; her
@@ -448,7 +454,40 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
     let first = run(vec![start], None, &mut out);
     run((start + 1..idx.len()).collect(), first.clone(), &mut out);
     run((0..start).rev().collect(), first, &mut out);
-    out.into_iter().map(|r| r.unwrap()).collect()
+    let mut out: Vec<Result<ViscousResult, ViscousError>> = out.into_iter().map(|r| r.unwrap()).collect();
+
+    // Düzgünlük denetimi: yakınsamış ama komşularından belirgin sapan nokta
+    // (farklı çözüm dalı) komşusunun çözümünden yeniden başlatılır.
+    for _pass in 0..2 {
+        for q in 1..idx.len().saturating_sub(1) {
+            let (a, i, b) = (idx[q - 1], idx[q], idx[q + 1]);
+            let (Ok(ra), Ok(ri), Ok(rb)) = (&out[a], &out[i], &out[b]) else { continue };
+            if !(ra.converged && rb.converged) {
+                continue;
+            }
+            let w = (alphas[i] - alphas[a]) / (alphas[b] - alphas[a]);
+            let pred = ra.cl + w * (rb.cl - ra.cl);
+            if ri.converged && (ri.cl - pred).abs() < 0.06 {
+                continue;
+            }
+            let mut best: Option<ViscousResult> = None;
+            for nb in [&out[a], &out[b]] {
+                let Ok(nbr) = nb else { continue };
+                if let Ok(r) = solve_viscous_from(airfoil, alphas[i], opts, Some(&nbr.state)) {
+                    if r.converged && best.as_ref().is_none_or(|bb| (r.cl - pred).abs() < (bb.cl - pred).abs()) {
+                        best = Some(r);
+                    }
+                }
+            }
+            if let Some(bst) = best {
+                let cur = (ri.cl - pred).abs();
+                if !ri.converged || (bst.cl - pred).abs() < cur {
+                    out[i] = Ok(bst);
+                }
+            }
+        }
+    }
+    out
 }
 
 pub fn solve_viscous_from(
@@ -464,10 +503,12 @@ pub fn solve_viscous_from(
     let (ca, sa) = (a.cos(), a.sin());
     let nu = 1.0 / opts.re;
 
-    // Viskoz olmayan γ
-    let mut b: Vec<f64> = (0..n).map(|i| -(ca * asm.nx[i] + sa * asm.ny[i])).collect();
-    b.push(0.0);
-    let g_inv = asm.lu.solve(b);
+    // Viskoz olmayan γ (akım fonksiyonu formülasyonu)
+    let g_inv: Vec<f64> = {
+        let mut g = asm.lu.solve(asm.rhs(|i| ca * asm.y[i] - sa * asm.x[i]));
+        g.truncate(n + 1);
+        g
+    };
 
     // ---- İz geometrisi: firar kenarından akım çizgisi takibi ----
     let nw = (n / 8 + 2).max(10);
@@ -525,24 +566,25 @@ pub fn solve_viscous_from(
         }
     };
 
-    // ---- G: dγ/dσ = −A⁻¹ (Bs − ½I) ----
+    // ---- G: dγ/dσ — her kaynak panelinin düğümlerdeki akım fonksiyonu ----
     let mut gmat = vec![0.0; np * ns]; // satır: düğüm, sütun: panel
     for j in 0..ns {
         let (x1, y1, x2, y2) = panel_ends(j);
-        let mut col: Vec<f64> = (0..n)
-            .map(|i| {
-                let (vx, vy) = source_velocity(x1, y1, x2, y2, asm.xm[i], asm.ym[i], i == j);
-                let mut c = vx * asm.nx[i] + vy * asm.ny[i];
-                if i == j {
-                    c -= 0.5;
-                }
-                -c
-            })
-            .collect();
-        col.push(0.0);
-        let g = asm.lu.solve(col);
+        let l = (x2 - x1).hypot(y2 - y1);
+        let (tx, ty) = ((x2 - x1) / l, (y2 - y1) / l);
+        let g = asm.lu.solve(asm.rhs(|i| psi_panel_cut(asm.x[i] - x1, asm.y[i] - y1, tx, ty, l, j >= n).2));
         for k in 0..np {
             gmat[k * ns + j] = g[k];
+        }
+    }
+    if std::env::var("GR_GCHECK").is_ok() {
+        // Eski (normal hız) formülasyonuyla karşılaştır: σ'nın γ'ya etkisi
+        // Neumann: A_n γ = −(Bs − ½I)σ; A_n eski matris yok, bunun yerine
+        // fiziksel kontrol: birim σ panel j'de → γ değişimi (ψ yöntemi)
+        for &j in &[n / 4, n / 2, 3 * n / 4, n + 2] {
+            let col: Vec<f64> = (0..np).map(|k| gmat[k * ns + j]).collect();
+            let near: Vec<String> = (j.saturating_sub(2)..(j + 3).min(np)).map(|k| format!("{:+.3}", col[k])).collect();
+            eprintln!("  G sütun {j}: max|G| = {:.3e}, j civarı {:?}, Σ = {:+.3e}", col.iter().fold(0.0f64, |m, v| m.max(v.abs())), near, col.iter().sum::<f64>());
         }
     }
     // ---- İz paneli orta noktalarında teğet hız: c_w + Wm·σ ----
@@ -658,7 +700,14 @@ pub fn solve_viscous_from(
             let xs: Vec<f64> = side.iter().map(|&i| xi[i]).collect();
             let us: Vec<f64> = side.iter().map(|&i| ue0[i].abs().max(1e-4)).collect();
             let t0 = (0.075 * nu * xs[0] / us[0]).sqrt();
-            let r = crate::bl::march::march(&xs, &us, crate::bl::march::Start::Laminar { theta: t0, hk: 2.216, n: 0.0 }, &p, 0.002);
+            let r = crate::bl::march::march_opt(&xs, &us, crate::bl::march::Start::Laminar { theta: t0, hk: 2.216, n: 0.0 }, &p, 0.002, INVERSE_INIT);
+            if std::env::var("GR_DEBUG").is_ok() {
+                let ns_ = r.stations.len();
+                eprintln!("  yürütme: {} istasyon / {} düğüm, ayrılma {:?}, geçiş {:?}", ns_, side.len(), r.x_separation, r.x_transition);
+                for st in r.stations.iter().rev().take(3) {
+                    eprintln!("    x={:.4} θ={:.3e} δ*={:.3e} Hk={:.3} z={:.3e} turb={}", st.x, st.theta, st.dstar, st.hk, st.z, st.turbulent);
+                }
+            }
             for (q, &i) in side.iter().enumerate() {
                 if let Some(st) = r.stations.get(q) {
                     th[i] = st.theta;

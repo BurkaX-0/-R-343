@@ -157,8 +157,31 @@ fn step(turb: bool, y1: V3, x1: f64, x2: f64, u1: f64, u2: f64, du1: f64, du2: f
     None
 }
 
+/// Ters mod adımı (Drela'nın MRCHUE yaklaşımının sadeleştirilmiş hâli):
+/// Hk sabit tutulur, θ momentum denkleminden, z (N veya √Cτ) kendi
+/// denkleminden açık yamukla yürütülür. Ayrılmış bölgede başlangıç tahmini
+/// üretmek içindir.
+fn step_inverse(turb: bool, y1: V3, hk: f64, x1: f64, x2: f64, u1: f64, u2: f64, du1: f64, du2: f64, p: &BlParams) -> V3 {
+    let f = |y: V3, u: f64, du: f64| rhs(turb, [y[0], hk, y[2]], u, du, p);
+    let y1 = [y1[0], hk, y1[2]];
+    let dx = x2 - x1;
+    let f1 = f(y1, u1, du1);
+    let yp = [y1[0] + dx * f1[0], hk, y1[2] + dx * f1[2]];
+    let f2 = f(yp, u2, du2);
+    let th = (y1[0] + 0.5 * dx * (f1[0] + f2[0])).max(1e-12);
+    let z = (y1[2] + 0.5 * dx * (f1[2] + f2[2])).max(if turb { 1e-4 } else { 0.0 });
+    [th, hk, z]
+}
+
 /// `x`, `ue`: istasyonlar (x artan). Ara adımlar `max_dx` ile bölünür.
 pub fn march(x: &[f64], ue: &[f64], start: Start, p: &BlParams, max_dx: f64) -> MarchResult {
+    march_opt(x, ue, start, p, max_dx, false)
+}
+
+/// `inverse`: ayrılmada durmak yerine Hk'yi sınırda tutarak devam et
+/// (laminer 3.8, türbülanslı 2.8); laminerde N büyümeye devam eder ve
+/// geçişten sonra türbülanslı akış doğrudan modda yeniden bağlanabilir.
+pub fn march_opt(x: &[f64], ue: &[f64], start: Start, p: &BlParams, max_dx: f64, inverse: bool) -> MarchResult {
     let n = x.len();
     assert!(n >= 2 && ue.len() == n);
     let due: Vec<f64> = (0..n)
@@ -202,9 +225,25 @@ pub fn march(x: &[f64], ue: &[f64], start: Start, p: &BlParams, max_dx: f64) -> 
             let xn = x[i - 1] + (x[i] - x[i - 1]) * k as f64 / sub as f64;
             let (u1, u2) = (interp(xc, ue), interp(xn, ue));
             let (d1, d2) = (interp(xc, &due), interp(xn, &due));
-            let Some(mut yn) = step(turb, y, xc, xn, u1, u2, d1, d2, p) else {
-                out.x_separation = Some(xc);
-                return out;
+            let sep_lim = if turb { 2.8 } else { 3.8 };
+            let direct = step(turb, y, xc, xn, u1, u2, d1, d2, p)
+                .filter(|v| !inverse || (v[1] >= 1.02 && v[1] <= sep_lim && v[0] > 0.0));
+            let mut yn = match direct {
+                Some(v) => v,
+                None if inverse => {
+                    // Hızlanan akışta başarısız adım ayrılma değildir: H'yi koru.
+                    // Yavaşlayan akışta ayrılma: H sınırda tutulur.
+                    let accelerating = d2 > 0.0;
+                    let hk_t = if accelerating { y[1].clamp(1.5, sep_lim) } else { sep_lim };
+                    if !accelerating && out.x_separation.is_none() {
+                        out.x_separation = Some(xc);
+                    }
+                    step_inverse(turb, y, hk_t, xc, xn, u1, u2, d1, d2, p)
+                }
+                None => {
+                    out.x_separation = Some(xc);
+                    return out;
+                }
             };
             if !turb && yn[2] >= p.ncrit {
                 // Geçiş: N doğrusal varsayımıyla x_tr, oraya laminer yürü
@@ -228,7 +267,7 @@ pub fn march(x: &[f64], ue: &[f64], start: Start, p: &BlParams, max_dx: f64) -> 
             let sep_limit = if turb { 3.0 } else { 3.8 };
             y = yn;
             xc = xn;
-            if y[1] > sep_limit {
+            if !inverse && y[1] > sep_limit {
                 out.x_separation = Some(xc);
                 out.stations.push(mk(xc, u2, y, turb));
                 return out;

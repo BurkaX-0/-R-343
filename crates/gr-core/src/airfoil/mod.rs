@@ -66,6 +66,17 @@ impl Airfoil {
         if xs.len() < 10 {
             return Err(GeometryError::DuplicatePoints);
         }
+        // Yön: Selig düzeni saat yönünün tersidir (işaretli alan > 0).
+        // Ters sıralı dosyalar (önce alt yüzey) otomatik çevrilir.
+        let n = xs.len();
+        let area: f64 = (0..n).map(|i| {
+            let j = (i + 1) % n;
+            xs[i] * ys[j] - xs[j] * ys[i]
+        }).sum();
+        if area < 0.0 {
+            xs.reverse();
+            ys.reverse();
+        }
         Ok(Airfoil { name: name.into(), x: xs, y: ys })
     }
 
