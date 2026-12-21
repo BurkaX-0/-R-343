@@ -30,6 +30,11 @@ interface WingPoint {
   converged: boolean;
   clipped?: boolean;
   stalled?: number;
+  cy?: number;
+  cRoll?: number;
+  cn?: number;
+  xcp?: number | null;
+  speed?: number | null;
 }
 
 interface WingResult {
@@ -38,7 +43,9 @@ interface WingResult {
   panels: number;
   mesh: { nc: number; ns: number; pts: number[][] };
   points: WingPoint[];
-  span: { alpha: number; y: number[]; cl: number[]; clc: number[]; ai: number[]; cd?: number[]; clMax?: number[]; stalled?: boolean[] };
+  span: { alpha: number; y: number[]; cl: number[]; clc: number[]; ai: number[]; cd?: number[]; clMax?: number[]; stalled?: boolean[]; bending?: number[]; re?: number[] };
+  warnings: string[];
+  rho: number;
   method: Method;
   mach: number;
   polars: { airfoil: string; re: number[]; clMax: number[] }[];
@@ -71,6 +78,13 @@ export function WingWorkspace({ t }: { t: Strings }) {
   const [altitude, setAltitude] = useState(0);
   const [ncrit, setNcrit] = useState(9);
   const [xfoilMode, setXfoilMode] = useState(false);
+  const [beta, setBeta] = useState(0);
+  const [groundOn, setGroundOn] = useState(false);
+  const [groundH, setGroundH] = useState(0.3);
+  const [massText, setMassText] = useState("");
+  const [xRefText, setXRefText] = useState("");
+  const [showWizard, setShowWizard] = useState(false);
+  const [wiz, setWiz] = useState({ span: "2", root: "0.30", taper: "0.6", sweep: "0", dihedral: "3", twist: "-2", rootFoil: "2412", tipFoil: "2412" });
   const [res, setRes] = useState<WingResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -104,13 +118,90 @@ export function WingWorkspace({ t }: { t: Strings }) {
       const alphas: number[] = [];
       for (let a = aFrom; a <= aTo + 1e-9 && alphas.length < 60 && aStep > 0; a += aStep) alphas.push(Math.round(a * 1000) / 1000);
       setBusy(true);
-      call<WingResult>("wing_solve", { sections, nc, nHalf, alphas, spanAlpha, method, speed, altitude, ncrit, xfoilMode })
+      const mass = massText.trim() === "" ? undefined : parseNum(massText);
+      const xRef = xRefText.trim() === "" ? undefined : parseNum(xRefText);
+      call<WingResult>("wing_solve", {
+        sections, nc, nHalf, alphas, spanAlpha, method, speed, altitude, ncrit, xfoilMode, beta,
+        groundHeight: groundOn ? groundH : undefined,
+        mass: mass != null && Number.isFinite(mass) && mass > 0 ? mass : undefined,
+        xRef: xRef != null && Number.isFinite(xRef) ? xRef : undefined,
+      })
         .then((r) => id === req.current && (setRes(r), setError(null)))
         .catch((e) => id === req.current && setError(String(e.message ?? e)))
         .finally(() => id === req.current && setBusy(false));
     }, 300);
     return () => clearTimeout(timer);
-  }, [rows, nc, nHalf, aFrom, aTo, aStep, spanAlpha, method, speed, altitude, ncrit, xfoilMode]);
+  }, [rows, nc, nHalf, aFrom, aTo, aStep, spanAlpha, method, speed, altitude, ncrit, xfoilMode, beta, groundOn, groundH, massText, xRefText]);
+
+  // ---- planform sihirbazı: çeyrek veter ok açısından hücum kenarı kaçıklığı ----
+  const applyWizard = () => {
+    const b = parseNum(wiz.span), cr = parseNum(wiz.root), lam = parseNum(wiz.taper), sw = parseNum(wiz.sweep);
+    const dih = parseNum(wiz.dihedral), tw = parseNum(wiz.twist);
+    if (![b, cr, lam, sw, dih, tw].every(Number.isFinite) || b <= 0 || cr <= 0 || lam < 0 || lam > 3) {
+      setError(t.wizardInvalid);
+      return;
+    }
+    const semi = b / 2, ct = cr * lam;
+    const off = 0.25 * cr + semi * Math.tan((sw * Math.PI) / 180) - 0.25 * ct;
+    const f = (v: number) => String(+v.toFixed(5));
+    setRows([
+      { y: "0", chord: f(cr), offset: "0", dihedral: f(dih), twist: "0", airfoil: wiz.rootFoil },
+      { y: f(semi), chord: f(ct), offset: f(off), dihedral: f(dih), twist: f(tw), airfoil: wiz.tipFoil },
+    ]);
+    setShowWizard(false);
+  };
+
+  // ---- dışa aktarma / kaydetme ----
+  const download = (text: string, name: string, type = "text/plain") => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const exportCsv = () => {
+    if (!res) return;
+    const head = ["alpha", "CL", "CDi", "CDv", "CD", "Cm", "e", "CY", "Cl_roll", "Cn", "x_cp", "V_level", "converged", "stalled_stations"];
+    const lines = [head.join(",")];
+    for (const p of res.points)
+      lines.push([p.alpha, p.cl, p.cdi, p.cdv ?? "", p.cd ?? "", p.cm, p.e ?? "", p.cy ?? "", p.cRoll ?? "", p.cn ?? "", p.xcp ?? "", p.speed ?? "", p.converged, p.stalled ?? ""].join(","));
+    lines.push("", `span_alpha,${res.span.alpha}`, "y,cl,cl_c_over_mac,alpha_i_deg,cd,cl_max,stalled,bending_coef");
+    res.span.y.forEach((y, k) =>
+      lines.push([y, res.span.cl[k], res.span.clc[k], res.span.ai[k], res.span.cd?.[k] ?? "", res.span.clMax?.[k] ?? "", res.span.stalled?.[k] ?? "", res.span.bending?.[k] ?? ""].join(",")),
+    );
+    download(lines.join("\n"), "wing.csv", "text/csv");
+  };
+  const saveWing = () =>
+    download(
+      JSON.stringify({ format: "GR-343 wing", version: 1, rows, nc, nHalf, method, speed, altitude, ncrit, xfoilMode, beta, groundOn, groundH, mass: massText, xRef: xRefText, alpha: { from: aFrom, to: aTo, step: aStep, span: spanAlpha } }, null, 2),
+      "wing.gr343.json",
+      "application/json",
+    );
+  const loadWing = async (e: Event) => {
+    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!f) return;
+    try {
+      const d = JSON.parse(await f.text());
+      if (d.format !== "GR-343 wing" || !Array.isArray(d.rows) || d.rows.length < 2) throw new Error();
+      setRows(d.rows.map((r: Row) => ({ y: String(r.y), chord: String(r.chord), offset: String(r.offset), dihedral: String(r.dihedral), twist: String(r.twist), airfoil: String(r.airfoil ?? "") })));
+      if (d.nc) setNc(d.nc);
+      if (d.nHalf) setNHalf(d.nHalf);
+      if (d.method) setMethod(d.method);
+      if (d.speed) setSpeed(d.speed);
+      if (d.altitude != null) setAltitude(d.altitude);
+      if (d.ncrit) setNcrit(d.ncrit);
+      setXfoilMode(!!d.xfoilMode);
+      setBeta(d.beta ?? 0);
+      setGroundOn(!!d.groundOn);
+      if (d.groundH) setGroundH(d.groundH);
+      setMassText(d.mass ?? "");
+      setXRefText(d.xRef ?? "");
+      if (d.alpha) (setAFrom(d.alpha.from), setATo(d.alpha.to), setAStep(d.alpha.step), setSpanAlpha(d.alpha.span));
+      setError(null);
+    } catch {
+      setError(t.wingFileInvalid);
+    }
+  };
 
   // ---- planform (üstten): hücum ve firar kenarı, iki yarı ----
   const planform: Series[] = [];
@@ -218,9 +309,48 @@ export function WingWorkspace({ t }: { t: Strings }) {
               </tbody>
             </table>
           </div>
-          <button class="plain" onClick={addRow}>
-            {t.addSection}
-          </button>
+          <div class="btnrow">
+            <button class="plain" onClick={addRow}>
+              {t.addSection}
+            </button>
+            <button class="plain" onClick={() => setShowWizard((v) => !v)} aria-expanded={showWizard}>
+              {t.planformWizard}
+            </button>
+            <button class="plain" onClick={saveWing}>
+              {t.saveWing}
+            </button>
+            <label class="plain filebtn">
+              {t.openWing}
+              <input type="file" accept=".json" onChange={loadWing} />
+            </label>
+          </div>
+          {showWizard && (
+            <div class="subpanel">
+              <div class="grid2f">
+                {(
+                  [
+                    ["span", `${t.span} [m]`],
+                    ["root", `${t.rootChord} [m]`],
+                    ["taper", t.taperRatio],
+                    ["sweep", `${t.sweepC4} [°]`],
+                    ["dihedral", `${t.dihedral} [°]`],
+                    ["twist", `${t.tipTwist} [°]`],
+                    ["rootFoil", t.rootAirfoil],
+                    ["tipFoil", t.tipAirfoil],
+                  ] as [keyof typeof wiz, string][]
+                ).map(([k, label]) => (
+                  <label class="field" key={k}>
+                    <span>{label}</span>
+                    <input value={wiz[k]} inputMode={k.endsWith("Foil") ? "text" : "decimal"} onInput={(e) => setWiz({ ...wiz, [k]: e.currentTarget.value })} />
+                  </label>
+                ))}
+              </div>
+              <button class="primary" onClick={applyWizard}>
+                {t.applyWizard}
+              </button>
+              <p class="note">{t.wizardNote}</p>
+            </div>
+          )}
           <p class="note">{t.wingAirfoilHint}</p>
         </section>
 
@@ -289,6 +419,37 @@ export function WingWorkspace({ t }: { t: Strings }) {
             <input type="number" step={0.5} value={spanAlpha} onInput={(e) => setSpanAlpha(Number(e.currentTarget.value))} />
           </label>
           {method === "vlm" && <p class="note">{t.vlmNote}</p>}
+          <div class="grid2f">
+            <label class="field">
+              <span>{t.sideslip} β [°]</span>
+              <input type="number" step={1} min={-30} max={30} value={beta} onInput={(e) => setBeta(Number(e.currentTarget.value) || 0)} />
+            </label>
+            <label class="field">
+              <span>{t.massKg}</span>
+              <input inputMode="decimal" placeholder={t.optional} value={massText} onInput={(e) => setMassText(e.currentTarget.value)} />
+            </label>
+            <label class="field">
+              <span>{t.cgX}</span>
+              <input inputMode="decimal" placeholder={res ? num(res.xRef, 4) : t.auto} value={xRefText} onInput={(e) => setXRefText(e.currentTarget.value)} />
+            </label>
+            {method === "vlm" && (
+              <label class="field">
+                <span>{t.altitude} [m]</span>
+                <input type="number" step={100} value={altitude} onInput={(e) => setAltitude(Number(e.currentTarget.value) || 0)} />
+              </label>
+            )}
+          </div>
+          <label class="check">
+            <input type="checkbox" checked={groundOn} onChange={(e) => setGroundOn(e.currentTarget.checked)} />
+            {t.groundEffect}
+          </label>
+          {groundOn && (
+            <label class="field">
+              <span>{t.groundHeight} [m]</span>
+              <input type="number" step={0.05} min={0.01} value={groundH} onInput={(e) => setGroundH(Number(e.currentTarget.value) || 0.3)} />
+            </label>
+          )}
+          {res?.warnings.includes("llt_ignores_beta_ground") && <p class="error">{t.lltIgnoresBeta}</p>}
         </section>
 
         {res && (
@@ -349,6 +510,22 @@ export function WingWorkspace({ t }: { t: Strings }) {
                 )}
               </p>
             )}
+            {cur && (
+              <p class="note">
+                {cur.xcp != null && <>{t.centerOfPressure} x = {num(cur.xcp, 4)} m</>}
+                {cur.speed != null && <>{" · "}{t.levelSpeed} {num(cur.speed, 1)} m/s</>}
+                {beta !== 0 && cur.cy != null && (
+                  <>
+                    {" · "}CY {num(cur.cy, 5)}, Cl {num(cur.cRoll ?? 0, 5)}, Cn {num(cur.cn ?? 0, 5)}
+                  </>
+                )}
+              </p>
+            )}
+            <div class="btnrow">
+              <button class="plain" onClick={exportCsv}>
+                {t.exportCsv}
+              </button>
+            </div>
             {res.points.some((p) => !p.converged) && <p class="error">{t.wingNotConverged(res.points.filter((p) => !p.converged).map((p) => p.alpha).join(", "))}</p>}
             {summary?.atEnd && res.method === "llt" && <p class="note">* {t.stallNotReached}</p>}
             {res.points.some((p) => p.clipped) && <p class="note">{t.polarRangeWarning}</p>}
@@ -362,6 +539,21 @@ export function WingWorkspace({ t }: { t: Strings }) {
               </p>
             )}
             <Plot title={`${t.spanLoad}, α = ${num(res.span.alpha, 1)}°`} height={260} xLabel="y [m]" yLabel="cl" series={spanSeries} />
+            {res.span.bending && (
+              <Plot
+                title={`${t.bendingMoment}, α = ${num(res.span.alpha, 1)}°`}
+                height={200}
+                xLabel="y [m]"
+                yLabel="M / (q·S·b)"
+                series={[{ x: res.span.y, y: res.span.bending, color: col, width: 1.5 }]}
+              />
+            )}
+            {res.span.re && res.span.re.length === res.span.y.length && (
+              <Plot title={t.localRe} height={200} xLabel="y [m]" yLabel="Re" series={[{ x: res.span.y, y: res.span.re, color: col, width: 1.5 }]} />
+            )}
+            {pts.some((p) => p.speed != null) && (
+              <Plot title={t.levelSpeedPlot} height={220} xLabel="α [°]" yLabel="V [m/s]" series={[{ x: pts.filter((p) => p.speed != null).map((p) => p.alpha), y: pts.filter((p) => p.speed != null).map((p) => p.speed as number), color: col, markers: true }]} />
+            )}
             <div class="grid2">
               <Plot title="CL – α" height={240} xLabel="α [°]" yLabel="CL" series={[{ x: pts.map((p) => p.alpha), y: pts.map((p) => p.cl), color: col, markers: true }]} />
               <Plot

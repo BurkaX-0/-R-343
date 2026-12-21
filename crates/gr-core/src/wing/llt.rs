@@ -42,6 +42,9 @@ pub struct LltResult {
     pub span_cl_max: Vec<f64>,
     pub span_ai_deg: Vec<f64>,
     pub span_stalled: Vec<bool>,
+    pub span_re: Vec<f64>,
+    /// Eğilme momenti katsayısı M/(q·S·b), istasyonlarda
+    pub span_bending: Vec<f64>,
     /// Sirkülasyon (sonraki açıda başlangıç olarak)
     pub gamma: Vec<f64>,
 }
@@ -135,6 +138,8 @@ pub fn solve(w: &Wing, sets: &[PolarSet], speed: f64, nu: f64, alpha_deg: f64, x
         span_cl_max: vec![],
         span_ai_deg: vec![],
         span_stalled: vec![],
+        span_re: re.clone(),
+        span_bending: vec![],
         gamma: g.clone(),
     };
     for j in 0..n {
@@ -153,6 +158,17 @@ pub fn solve(w: &Wing, sets: &[PolarSet], speed: f64, nu: f64, alpha_deg: f64, x
         out.span_ai_deg.push(a_i.to_degrees());
         out.span_stalled.push(c.stalled);
     }
+    // Eğilme momenti: dış taraftaki şerit kaldırmaları (cl·c·Δy, q ile boyutsuz)
+    let lift: Vec<f64> = (0..n).map(|j| out.span_cl[j] * st[j].chord * dy[j]).collect();
+    out.span_bending = (0..n)
+        .map(|j| {
+            (0..n)
+                .filter(|&k| if yc[j] >= 0.0 { yc[k] > yc[j] } else { yc[k] < yc[j] })
+                .map(|k| lift[k] * (yc[k] - yc[j]).abs())
+                .sum::<f64>()
+                / (r.area * r.span)
+        })
+        .collect();
     out.cl = cl / r.area;
     out.cdi = cdi / r.area;
     out.cdv = cdv / r.area;

@@ -103,3 +103,11 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 
 ## Çalışma kuralı
 Her faz küçük görevlere bölünür → önce test → kod → doğrulama → commit. Bir faz doğrulanmadan bir sonrakine geçilmez.
+
+### Faz 3 — kanat sekmesi tamamlandı (2026-12-21)
+- Yan kayma β (VLM, yakın alan CY/Cl/Cn; AeroSandbox ile Cl %0,7, Cn %1), yer etkisi (ayna görüntü; McCormick ile h/b 0,1–0,3 uyumlu)
+- Kütle → seviye uçuş hızı, ağırlık merkezi/moment referansı girişi, basınç merkezi
+- Eğilme momenti ve yerel Re dağılımı grafikleri
+- Planform sihirbazı (açıklık, kök veteri, sivrilme, ¼ veter ok açısı, dihedral, uç burulması)
+- CSV dışa aktarma, kanat JSON kaydet/aç
+- Açık: rüzgâr tüneli doğrulaması (NACA TR-460 / TP-3151 tabloları çıkarılamadı) — ölçülmüş veri gerekli; CY ≈ %8 sapma (iz yönü)

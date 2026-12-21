@@ -147,6 +147,15 @@ struct WingArgs {
     ncrit: f64,
     #[serde(default)]
     xfoil_mode: bool,
+    /// Yan kayma [°]
+    #[serde(default)]
+    beta: f64,
+    /// Yer etkisi: kök hücum kenarının yerden yüksekliği [m]
+    #[serde(default)]
+    ground_height: Option<f64>,
+    /// Kütle [kg]: her açı için seviye uçuş hızı
+    #[serde(default)]
+    mass: Option<f64>,
 }
 
 fn default_method() -> String {
@@ -458,11 +467,30 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 secs.push(Section { y: s.y, chord: s.chord, offset: s.offset, dihedral_deg: s.dihedral, twist_deg: s.twist, airfoil: airfoil_spec(&s.airfoil)? });
             }
             let w = Wing::new("wing", secs).map_err(|e| format!("invalid wing: {e:?}"))?;
-            let mut v = Vlm::new(&w, nc, nh).ok_or("singular VLM system (check geometry)")?;
+            if !(a.beta.is_finite() && a.beta.abs() <= 30.0) {
+                return Err("sideslip out of range (±30°)".into());
+            }
+            if let Some(h) = a.ground_height {
+                if !(h.is_finite() && h > 0.0) {
+                    return Err("ground height must be positive".into());
+                }
+            }
+            let mut v = Vlm::with_ground(&w, nc, nh, a.ground_height).ok_or("singular VLM system (check geometry)")?;
             if let Some(x) = a.x_ref {
                 v.x_ref = x;
             }
             let viscous = a.method != "vlm";
+            let rho = isa_with_offset(a.altitude, 0.0).map_err(|_| "altitude out of range".to_string())?.density;
+            let level_speed = |cl: f64| -> Value {
+                match a.mass {
+                    Some(m) if m > 0.0 && cl > 1e-6 => json!((2.0 * m * 9.80665 / (rho * v.reference.area * cl)).sqrt()),
+                    _ => Value::Null,
+                }
+            };
+            let mut warnings: Vec<&str> = Vec::new();
+            if a.method == "llt" && (a.beta != 0.0 || a.ground_height.is_some()) {
+                warnings.push("llt_ignores_beta_ground");
+            }
             // Viskoz yöntemler: atmosfer, Re aralığı, profil polarları
             let mut sets = Vec::new();
             let (mut nu, mut mach) = (1.0, 0.0);
@@ -504,13 +532,15 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                         if r.converged {
                             warm = Some(r.gamma.clone());
                         }
-                        pts.push(json!({"alpha": al, "cl": r.cl, "cdi": r.cdi, "cdv": r.cdv, "cd": r.cd, "cm": r.cm,
+                        pts.push(json!({"alpha": al, "cl": r.cl, "cdi": r.cdi, "cdv": r.cdv, "cd": r.cd, "cm": r.cm, "speed": level_speed(r.cl),
+                            "xcp": fin(if r.cl.abs() > 1e-9 { v.x_ref - r.cm * v.reference.mac / r.cl } else { f64::NAN }),
                             "e": fin(if r.cdi > 1e-12 { r.cl * r.cl / (std::f64::consts::PI * v.reference.aspect_ratio * r.cdi) } else { f64::NAN }),
                             "converged": r.converged, "clipped": r.clipped, "stalled": r.span_stalled.iter().filter(|&&q| q).count()}));
                     }
                     _ => {
-                        let r = v.solve(al);
-                        let mut p = json!({"alpha": al, "cl": r.cl, "cdi": r.cdi, "cm": r.cm, "e": fin(r.e), "converged": true});
+                        let r = v.solve_ab(al, a.beta);
+                        let mut p = json!({"alpha": al, "cl": r.cl, "cdi": r.cdi, "cm": r.cm, "e": fin(r.e), "converged": true,
+                            "cy": r.cy, "cRoll": r.c_roll, "cn": r.cn, "xcp": fin(r.x_cp), "speed": level_speed(r.cl)});
                         if viscous {
                             let d = v.profile_drag(&w, &r, &sets, a.speed, nu);
                             p["cdv"] = json!(d.cdv);
@@ -523,18 +553,19 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 }
             }
             let sa = a.span_alpha.or(a.alphas.first().copied()).unwrap_or(0.0);
-            let rs = v.solve(sa);
+            let rs = v.solve_ab(sa, a.beta);
             let span = if a.method == "llt" {
                 let r = llt::solve(&w, &sets, a.speed, nu, sa, v.x_ref, &lopt, None);
                 json!({"alpha": sa, "y": r.span_y, "cl": r.span_cl, "clc": r.span_y.iter().zip(&r.span_cl).map(|(y, c)| c * w.station(*y).chord / v.reference.mac).collect::<Vec<_>>(),
-                    "ai": r.span_ai_deg, "cd": r.span_cd, "clMax": r.span_cl_max, "stalled": r.span_stalled, "converged": r.converged})
+                    "ai": r.span_ai_deg, "cd": r.span_cd, "clMax": r.span_cl_max, "stalled": r.span_stalled, "converged": r.converged, "re": r.span_re, "bending": r.span_bending})
             } else {
-                let mut sp = json!({"alpha": sa, "y": rs.span_y, "cl": rs.span_cl, "clc": rs.span_clc, "ai": rs.span_ai_deg});
+                let mut sp = json!({"alpha": sa, "y": rs.span_y, "cl": rs.span_cl, "clc": rs.span_clc, "ai": rs.span_ai_deg, "bending": rs.span_bending});
                 if viscous {
                     let d = v.profile_drag(&w, &rs, &sets, a.speed, nu);
                     sp["cd"] = json!(d.span_cd);
                     sp["clMax"] = json!(d.span_cl_max);
                     sp["stalled"] = json!(d.span_stalled);
+                    sp["re"] = json!(d.span_re);
                 }
                 sp
             };
@@ -547,6 +578,8 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 "method": a.method,
                 "mach": mach,
                 "polars": polar_info,
+                "warnings": warnings,
+                "rho": rho,
                 "mesh": {"nc": m.nc, "ns": m.ns, "pts": m.pts.clone()},
                 "points": pts,
                 "span": span,

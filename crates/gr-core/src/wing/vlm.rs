@@ -74,6 +74,15 @@ pub struct VlmResult {
     pub span_ai_deg: Vec<f64>,
     /// Panel başına basınç farkı ΔCp (i·ns + j)
     pub dcp: Vec<f64>,
+    pub beta_deg: f64,
+    /// Yan kuvvet (sağa +), yuvarlanma (sağ kanat aşağı +), sapma (burun sağa +); gövde eksenleri, b ile
+    pub cy: f64,
+    pub c_roll: f64,
+    pub cn: f64,
+    /// Basınç merkezi x'i (Cm = 0 noktası)
+    pub x_cp: f64,
+    /// Eğilme momenti katsayısı M/(q·S·b), şerit merkezlerinde (dış taraftaki yükten)
+    pub span_bending: Vec<f64>,
 }
 
 /// Bir kez kurulup birçok açıda çözülebilen VLM sistemi.
@@ -87,10 +96,18 @@ pub struct Vlm {
     normal: Vec<V3>,
     area: Vec<f64>,
     lu: Lu,
+    /// Yer düzlemi z = −h (kök hücum kenarının yüksekliği h); None: serbest
+    pub ground_h: Option<f64>,
 }
 
 impl Vlm {
     pub fn new(w: &Wing, nc: usize, n_half: usize) -> Option<Vlm> {
+        Self::with_ground(w, nc, n_half, None)
+    }
+
+    /// Yer etkisi: z = −h düzleminde ayna görüntüsü (ters işaretli halkalar).
+    /// Düzlem gövde eksenlerinde yatay kabul edilir (küçük α).
+    pub fn with_ground(w: &Wing, nc: usize, n_half: usize, ground_h: Option<f64>) -> Option<Vlm> {
         let m = super::mesh(w, nc, n_half);
         let reference = w.reference();
         let (nc, ns) = (m.nc, m.ns);
@@ -115,28 +132,59 @@ impl Vlm {
                 normal.push(scale(n, 1.0 / l.max(1e-300)));
             }
         }
+        let mirror = |q: V3, h: f64| [q[0], q[1], -2.0 * h - q[2]];
         let mut a = vec![0.0; np * np];
         for k in 0..np {
             let te = k / ns == nc - 1;
+            let img = ground_h.map(|h| [mirror(ring[k][0], h), mirror(ring[k][1], h), mirror(ring[k][2], h), mirror(ring[k][3], h)]);
             for p in 0..np {
-                a[p * np + k] = dot(ring_velocity(&ring[k], te, ctrl[p]), normal[p]);
+                let mut v = ring_velocity(&ring[k], te, ctrl[p]);
+                if let Some(im) = &img {
+                    v = sub(v, ring_velocity(im, te, ctrl[p]));
+                }
+                a[p * np + k] = dot(v, normal[p]);
             }
         }
         let lu = Lu::factor(a, np)?;
         let x_ref = reference.mac_x_le + 0.25 * reference.mac;
-        Some(Vlm { mesh: m, reference, x_ref, ring, ctrl, normal, area, lu })
+        Some(Vlm { mesh: m, reference, x_ref, ring, ctrl, normal, area, lu, ground_h })
     }
 
     pub fn solve(&self, alpha_deg: f64) -> VlmResult {
+        self.solve_ab(alpha_deg, 0.0)
+    }
+
+    /// α ve yan kayma β (pozitif: rüzgâr sağdan; hava −y yönünde akar).
+    pub fn solve_ab(&self, alpha_deg: f64, beta_deg: f64) -> VlmResult {
         let (nc, ns) = (self.mesh.nc, self.mesh.ns);
         let a = alpha_deg.to_radians();
-        let vinf = [a.cos(), 0.0, a.sin()];
+        let b = beta_deg.to_radians();
+        let vinf = [a.cos() * b.cos(), -b.sin(), a.sin() * b.cos()];
         let rhs: Vec<f64> = self.normal.iter().map(|n| -dot(vinf, *n)).collect();
         let g = self.lu.solve(rhs);
         let lift_dir = [-a.sin(), 0.0, a.cos()];
         let r = &self.reference;
         let q_s = 0.5 * r.area;
         let (mut lift, mut my) = (0.0, 0.0);
+        let mut mom = [0.0; 3];
+        let mut fside = 0.0;
+        // Yan-yön büyüklükleri (CY, yuvarlanma, sapma) için yakın alan kuvveti:
+        // bağlı parça ortasında toplam yerel hız (serbest akım + indüklenmiş)
+        let mirror = |q: V3, h: f64| [q[0], q[1], -2.0 * h - q[2]];
+        let np = nc * ns;
+        let induced = |p: V3| -> V3 {
+            let mut v = [0.0; 3];
+            for k in 0..np {
+                let te = k / ns == nc - 1;
+                let mut u = ring_velocity(&self.ring[k], te, p);
+                if let Some(h) = self.ground_h {
+                    let r = &self.ring[k];
+                    u = sub(u, ring_velocity(&[mirror(r[0], h), mirror(r[1], h), mirror(r[2], h), mirror(r[3], h)], te, p));
+                }
+                v = add(v, scale(u, g[k]));
+            }
+            v
+        };
         let mut strip = vec![0.0; ns];
         let mut dcp = vec![0.0; nc * ns];
         for i in 0..nc {
@@ -152,6 +200,14 @@ impl Vlm {
                 let mid = scale(add(a0, a1), 0.5);
                 let rr = [mid[0] - self.x_ref, mid[1], mid[2]];
                 my += cross(rr, f)[1];
+                // β = 0'da yan-yön büyüklükleri simetriden sıfır: pahalı hesabı atla
+                if beta_deg != 0.0 {
+                    let fnf = scale(cross(add(vinf, induced(mid)), l), gnet);
+                    let mm_ = cross(rr, fnf);
+                    mom[0] += mm_[0];
+                    mom[2] += mm_[2];
+                    fside += fnf[1];
+                }
                 dcp[k] = dot(f, self.normal[k]) / (0.5 * self.area[k]);
             }
         }
@@ -178,10 +234,16 @@ impl Vlm {
             let (mut vy, mut vz) = (0.0, 0.0);
             for (k, &gk) in gam.iter().enumerate() {
                 let ck = corner(k);
-                let (ry, rz) = (my_ - ck[1], mz_ - ck[2]);
-                let r2 = ry * ry + rz * rz;
-                vy += -gk * rz / (2.0 * PI * r2);
-                vz += gk * ry / (2.0 * PI * r2);
+                let mut add_v = |cy: f64, cz: f64, g: f64| {
+                    let (ry, rz) = (my_ - cy, mz_ - cz);
+                    let r2 = ry * ry + rz * rz;
+                    vy += -g * rz / (2.0 * PI * r2);
+                    vz += g * ry / (2.0 * PI * r2);
+                };
+                add_v(ck[1], ck[2], gk);
+                if let Some(h) = self.ground_h {
+                    add_v(ck[1], -2.0 * h - ck[2], -gk);
+                }
             }
             let w = -(vy * ny + vz * nz); // aşağı sapma (pozitif aşağı)
             let gj = gte(j as isize);
@@ -196,7 +258,26 @@ impl Vlm {
         let chord: Vec<f64> = (0..ns).map(|j| 0.5 * (self.mesh.chord_at[j] + self.mesh.chord_at[j + 1])).collect();
         let span_cl: Vec<f64> = (0..ns).map(|j| strip[j] / (0.5 * width[j] * chord[j].max(1e-12))).collect();
         let span_clc: Vec<f64> = (0..ns).map(|j| span_cl[j] * chord[j] / r.mac).collect();
+        let semi_b = r.span;
+        // Eğilme momenti: her şerit merkezinde dış taraftaki şerit kaldırmalarının momenti
+        let span_bending: Vec<f64> = (0..ns)
+            .map(|j| {
+                let yj = span_y[j];
+                (0..ns)
+                    .filter(|&k| if yj >= 0.0 { span_y[k] > yj } else { span_y[k] < yj })
+                    .map(|k| strip[k] * (span_y[k] - yj).abs())
+                    .sum::<f64>()
+                    / (q_s * semi_b)
+            })
+            .collect();
+        let cmv = my / (q_s * r.mac);
         VlmResult {
+            beta_deg,
+            cy: fside / q_s,
+            c_roll: -mom[0] / (q_s * r.span),
+            cn: -mom[2] / (q_s * r.span),
+            x_cp: if cl.abs() > 1e-9 { self.x_ref - cmv * r.mac / cl } else { f64::NAN },
+            span_bending,
             alpha_deg,
             cl,
             cdi,
@@ -219,7 +300,7 @@ impl Vlm {
     /// VLM yerel cl'si → polardan cd; cl > yerel Cl_max ise şerit stall'da.
     pub fn profile_drag(&self, w: &Wing, r: &VlmResult, sets: &[super::polars::PolarSet], speed: f64, nu: f64) -> ProfileDrag {
         let ns = self.mesh.ns;
-        let mut out = ProfileDrag { cdv: 0.0, span_cd: vec![], span_cl_max: vec![], span_stalled: vec![], clipped: false };
+        let mut out = ProfileDrag { cdv: 0.0, span_cd: vec![], span_cl_max: vec![], span_stalled: vec![], span_re: vec![], clipped: false };
         for j in 0..ns {
             let width = (self.mesh.p(0, j + 1)[1] - self.mesh.p(0, j)[1]).abs();
             let chord = 0.5 * (self.mesh.chord_at[j] + self.mesh.chord_at[j + 1]);
@@ -230,6 +311,7 @@ impl Vlm {
             out.span_cd.push(c.cd);
             out.span_cl_max.push(c.cl_max);
             out.span_stalled.push(r.span_cl[j] > c.cl_max);
+            out.span_re.push(re);
             out.clipped |= c.clipped;
         }
         out.cdv /= self.reference.area;
@@ -243,6 +325,7 @@ pub struct ProfileDrag {
     pub span_cd: Vec<f64>,
     pub span_cl_max: Vec<f64>,
     pub span_stalled: Vec<bool>,
+    pub span_re: Vec<f64>,
     /// yerel cl poların en küçük Cl'sinin altında (uca kenetlendi)
     pub clipped: bool,
 }
@@ -311,6 +394,41 @@ mod tests {
         let p = v.profile_drag(&w, &r, &[set.clone(), set], 10.0, 1e-5);
         assert!((p.cdv - 0.008).abs() < 1e-9, "{}", p.cdv);
         assert!(!p.span_stalled.iter().any(|&s| s));
+    }
+
+    /// Yer etkisi: indüklenmiş sürükleme oranı McCormick bağıntısıyla
+    /// CDi_yer/CDi_serbest ≈ 1 − exp(−2.48·(2h/b)^0.768) (±%10, deneysel bağıntı)
+    #[test]
+    fn ground_effect_reduces_induced_drag() {
+        let w = rect(6.0);
+        let free = Vlm::new(&w, 6, 20).unwrap().solve(4.0);
+        for hb in [0.1, 0.3] {
+            let g = Vlm::with_ground(&w, 6, 20, Some(hb * 6.0)).unwrap().solve(4.0);
+            // aynı CL'de karşılaştır: CDi ∝ CL²
+            let ratio = (g.cdi / (g.cl * g.cl)) / (free.cdi / (free.cl * free.cl));
+            let mc = 1.0 - (-2.48 * (2.0 * hb).powf(0.768)).exp();
+            eprintln!("h/b {hb}: oran {ratio:.3}, McCormick {mc:.3}, CL {:.4}/{:.4}", g.cl, free.cl);
+            assert!((ratio / mc - 1.0).abs() < 0.10, "h/b {hb}: {ratio:.3} / {mc:.3}");
+            assert!(g.cl > free.cl, "yer etkisi CL'yi artırmalı");
+        }
+    }
+
+    /// Yan kayma: AeroSandbox VLM (α 5°, β 5°, 12×40): 10° dihedral Cl −0.01163,
+    /// Cn −0.00156; 30° ok Cl −0.00396. (CY %8 farklı: iz yönü gövde ekseninde)
+    #[test]
+    fn sideslip_matches_aerosandbox() {
+        let s = |y: f64, off: f64, dih: f64| Section { y, chord: 1.0, offset: off, dihedral_deg: dih, twist_deg: 0.0, airfoil: None };
+        let mut v = Vlm::new(&Wing::new("d", vec![s(0.0, 0.0, 10.0), s(3.0, 0.0, 10.0)]).unwrap(), 12, 40).unwrap();
+        v.x_ref = 0.25;
+        let r = v.solve_ab(5.0, 5.0);
+        assert!((r.c_roll / -0.01163 - 1.0).abs() < 0.02, "Cl {}", r.c_roll);
+        assert!((r.cn / -0.00156 - 1.0).abs() < 0.05, "Cn {}", r.cn);
+        let mut v = Vlm::new(&Wing::new("s", vec![s(0.0, 0.0, 0.0), s(3.0, 3.0 * 30f64.to_radians().tan(), 0.0)]).unwrap(), 12, 40).unwrap();
+        v.x_ref = 0.25;
+        assert!((v.solve_ab(5.0, 5.0).c_roll / -0.00396 - 1.0).abs() < 0.02);
+        // β = 0: yan-yön büyüklükleri sıfır
+        let r0 = v.solve(5.0);
+        assert!(r0.cy == 0.0 && r0.c_roll == 0.0 && r0.cn == 0.0);
     }
 
     #[test]
