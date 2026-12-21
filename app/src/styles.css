@@ -279,3 +279,4 @@ table.sections td:last-child { width: 1.5em; }
 .view3d svg:active { cursor: grabbing; }
 .view3d svg:focus-visible { outline: 2px solid var(--data); outline-offset: -2px; }
 .view3d figcaption { display: flex; justify-content: space-between; padding: 4px 8px; color: var(--ink-2); font-size: var(--t-1); border-top: 1px solid var(--rule); }
+.warn { color: var(--test); }

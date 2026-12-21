@@ -214,6 +214,37 @@ impl Vlm {
     pub fn panel_count(&self) -> usize {
         self.ctrl.len()
     }
+
+    /// Profil sürüklemesi (XFLR5'in VLM viskoz düzeltmesi gibi): her şeritte
+    /// VLM yerel cl'si → polardan cd; cl > yerel Cl_max ise şerit stall'da.
+    pub fn profile_drag(&self, w: &Wing, r: &VlmResult, sets: &[super::polars::PolarSet], speed: f64, nu: f64) -> ProfileDrag {
+        let ns = self.mesh.ns;
+        let mut out = ProfileDrag { cdv: 0.0, span_cd: vec![], span_cl_max: vec![], span_stalled: vec![], clipped: false };
+        for j in 0..ns {
+            let width = (self.mesh.p(0, j + 1)[1] - self.mesh.p(0, j)[1]).abs();
+            let chord = 0.5 * (self.mesh.chord_at[j] + self.mesh.chord_at[j + 1]);
+            let st = w.station(r.span_y[j]);
+            let re = (speed * chord / nu).max(1.0);
+            let c = super::polars::mix(sets[st.seg].at_cl(re, r.span_cl[j]), sets[st.seg + 1].at_cl(re, r.span_cl[j]), st.f);
+            out.cdv += c.cd * chord * width;
+            out.span_cd.push(c.cd);
+            out.span_cl_max.push(c.cl_max);
+            out.span_stalled.push(r.span_cl[j] > c.cl_max);
+            out.clipped |= c.clipped;
+        }
+        out.cdv /= self.reference.area;
+        out
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ProfileDrag {
+    pub cdv: f64,
+    pub span_cd: Vec<f64>,
+    pub span_cl_max: Vec<f64>,
+    pub span_stalled: Vec<bool>,
+    /// yerel cl poların en küçük Cl'sinin altında (uca kenetlendi)
+    pub clipped: bool,
 }
 
 /// Birim şiddetli halkanın (firar kenarı halkasında arka kenar yerine iz
@@ -267,6 +298,19 @@ mod tests {
         // Trefftz θ-ortası değerlendirmesi: eliptik yükte e = 1 (y-ortası 1.015 veriyordu)
         assert!((r.e - 1.0).abs() < 0.002, "e = {}", r.e);
         assert!((r.cl_trefftz / r.cl - 1.0).abs() < 0.02, "Trefftz {} / {}", r.cl_trefftz, r.cl);
+    }
+
+    #[test]
+    fn profile_drag_constant_polar() {
+        use super::super::polars::{PolarSet, PolarTable};
+        let pts: Vec<(f64, f64, f64, f64)> = (-10..=10).map(|a| (a as f64, 0.1 * a as f64, 0.008, 0.0)).collect();
+        let set = PolarSet::new(vec![PolarTable::from_points(1e6, &pts)]).unwrap();
+        let w = rect(6.0);
+        let v = Vlm::new(&w, 6, 16).unwrap();
+        let r = v.solve(4.0);
+        let p = v.profile_drag(&w, &r, &[set.clone(), set], 10.0, 1e-5);
+        assert!((p.cdv - 0.008).abs() < 1e-9, "{}", p.cdv);
+        assert!(!p.span_stalled.iter().any(|&s| s));
     }
 
     #[test]

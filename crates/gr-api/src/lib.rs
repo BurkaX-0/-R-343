@@ -136,6 +136,64 @@ struct WingArgs {
     span_alpha: Option<f64>,
     #[serde(default)]
     x_ref: Option<f64>,
+    /// "vlm" (viskoz olmayan), "vlm_visc" (VLM + profil sürüklemesi), "llt"
+    #[serde(default = "default_method")]
+    method: String,
+    #[serde(default = "default_speed")]
+    speed: f64,
+    #[serde(default)]
+    altitude: f64,
+    #[serde(default = "default_ncrit")]
+    ncrit: f64,
+    #[serde(default)]
+    xfoil_mode: bool,
+}
+
+fn default_method() -> String {
+    "vlm".into()
+}
+fn default_speed() -> f64 {
+    20.0
+}
+
+/// Profil polar önbelleği: aynı profil/Re/Ncrit/model için yeniden hesaplanmaz.
+static POLAR_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<gr_core::wing::polars::PolarTable>>>> = std::sync::OnceLock::new();
+
+/// Kanadın Re aralığını kapsayan Re değerleri (1–3, iki anlamlı basamağa yuvarlı)
+fn re_grid(re_min: f64, re_max: f64) -> Vec<f64> {
+    let r2 = |r: f64| {
+        let e = 10f64.powf(r.log10().floor() - 1.0);
+        (r / e).round() * e
+    };
+    let (a, b) = (re_min.max(3e4), re_max.max(3e4));
+    if b / a < 1.6 {
+        vec![r2((a * b).sqrt())]
+    } else {
+        vec![r2(a), r2((a * b).sqrt()), r2(b)]
+    }
+}
+
+fn polar_set(spec: &str, af: &Airfoil, res: &[f64], base: &ViscousOptions) -> Result<gr_core::wing::polars::PolarSet, String> {
+    use gr_core::wing::polars::{PolarSet, PolarTable};
+    let alphas: Vec<f64> = (-6..=18).map(|a| a as f64).collect();
+    let cache = POLAR_CACHE.get_or_init(Default::default);
+    let mut tabs = Vec::new();
+    for &re in res {
+        let key = format!("{spec}|{re:.0}|{:.2}|{:.3}|{:.2}", base.ncrit, base.cffac, base.mach);
+        let hit = cache.lock().unwrap().get(&key).cloned();
+        let t = match hit {
+            Some(t) => t,
+            None => {
+                let t = PolarTable::build(af, re, base, &alphas);
+                cache.lock().unwrap().insert(key, t.clone());
+                t
+            }
+        };
+        if let Some(t) = t {
+            tabs.push(t);
+        }
+    }
+    PolarSet::new(tabs).ok_or_else(|| format!("no converged polar points for airfoil {spec}"))
 }
 
 fn default_nc() -> usize {
@@ -382,7 +440,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             })
         }
         "wing_solve" => {
-            use gr_core::wing::{vlm::Vlm, Section, Wing};
+            use gr_core::wing::{llt, vlm::Vlm, Section, Wing};
             let a: WingArgs = args(input)?;
             if a.sections.len() > 40 || a.alphas.len() > 100 {
                 return Err("too many sections or angles".into());
@@ -404,27 +462,94 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             if let Some(x) = a.x_ref {
                 v.x_ref = x;
             }
+            let viscous = a.method != "vlm";
+            // Viskoz yöntemler: atmosfer, Re aralığı, profil polarları
+            let mut sets = Vec::new();
+            let (mut nu, mut mach) = (1.0, 0.0);
+            let mut polar_info = Vec::new();
+            if viscous {
+                if !(a.speed.is_finite() && a.speed > 0.0 && a.speed < 300.0) {
+                    return Err("speed out of range (0–300 m/s)".into());
+                }
+                let atm = isa_with_offset(a.altitude, 0.0).map_err(|_| "altitude out of range".to_string())?;
+                nu = atm.kinematic_viscosity;
+                mach = a.speed / atm.speed_of_sound;
+                let chords: Vec<f64> = w.sections.iter().map(|s| s.chord).filter(|&c| c > 0.0).collect();
+                let cmin = chords.iter().cloned().fold(f64::INFINITY, f64::min);
+                let cmax = chords.iter().cloned().fold(0.0, f64::max);
+                let res = re_grid(a.speed * cmin / nu, a.speed * cmax / nu);
+                let mut base = ViscousOptions::new(1e6);
+                base.ncrit = a.ncrit.clamp(0.5, 20.0);
+                base.cffac = if a.xfoil_mode { CFFAC_XFOIL } else { CFFAC_CALIBRATED };
+                base.mach = if mach > 0.1 { mach.min(0.7) } else { 0.0 };
+                for (s, sa) in w.sections.iter().zip(&a.sections) {
+                    let af = s.airfoil.as_ref().ok_or("viscous analysis needs an airfoil in every section")?;
+                    let set = polar_set(sa.airfoil.trim(), af, &res, &base)?;
+                    polar_info.push(json!({
+                        "airfoil": sa.airfoil, "re": set.tables.iter().map(|t| t.re).collect::<Vec<_>>(),
+                        "clMax": set.tables.iter().map(|t| t.cl.iter().cloned().fold(f64::MIN, f64::max)).collect::<Vec<_>>(),
+                        "alphaRange": set.tables.iter().map(|t| [t.alpha[0], *t.alpha.last().unwrap()]).collect::<Vec<_>>(),
+                    }));
+                    sets.push(set);
+                }
+            }
             let fin = |x: f64| if x.is_finite() { json!(x) } else { Value::Null };
-            let pts: Vec<Value> = a
-                .alphas
-                .iter()
-                .map(|&al| {
-                    let r = v.solve(al);
-                    json!({"alpha": al, "cl": r.cl, "cdi": r.cdi, "cm": r.cm, "e": fin(r.e)})
-                })
-                .collect();
+            let lopt = llt::LltOptions { n_half: nh.max(20), ..Default::default() };
+            let mut warm: Option<Vec<f64>> = None;
+            let mut pts = Vec::new();
+            for &al in &a.alphas {
+                match a.method.as_str() {
+                    "llt" => {
+                        let r = llt::solve(&w, &sets, a.speed, nu, al, v.x_ref, &lopt, warm.as_deref());
+                        if r.converged {
+                            warm = Some(r.gamma.clone());
+                        }
+                        pts.push(json!({"alpha": al, "cl": r.cl, "cdi": r.cdi, "cdv": r.cdv, "cd": r.cd, "cm": r.cm,
+                            "e": fin(if r.cdi > 1e-12 { r.cl * r.cl / (std::f64::consts::PI * v.reference.aspect_ratio * r.cdi) } else { f64::NAN }),
+                            "converged": r.converged, "clipped": r.clipped, "stalled": r.span_stalled.iter().filter(|&&q| q).count()}));
+                    }
+                    _ => {
+                        let r = v.solve(al);
+                        let mut p = json!({"alpha": al, "cl": r.cl, "cdi": r.cdi, "cm": r.cm, "e": fin(r.e), "converged": true});
+                        if viscous {
+                            let d = v.profile_drag(&w, &r, &sets, a.speed, nu);
+                            p["cdv"] = json!(d.cdv);
+                            p["cd"] = json!(r.cdi + d.cdv);
+                            p["clipped"] = json!(d.clipped);
+                            p["stalled"] = json!(d.span_stalled.iter().filter(|&&q| q).count());
+                        }
+                        pts.push(p);
+                    }
+                }
+            }
             let sa = a.span_alpha.or(a.alphas.first().copied()).unwrap_or(0.0);
             let rs = v.solve(sa);
+            let span = if a.method == "llt" {
+                let r = llt::solve(&w, &sets, a.speed, nu, sa, v.x_ref, &lopt, None);
+                json!({"alpha": sa, "y": r.span_y, "cl": r.span_cl, "clc": r.span_y.iter().zip(&r.span_cl).map(|(y, c)| c * w.station(*y).chord / v.reference.mac).collect::<Vec<_>>(),
+                    "ai": r.span_ai_deg, "cd": r.span_cd, "clMax": r.span_cl_max, "stalled": r.span_stalled, "converged": r.converged})
+            } else {
+                let mut sp = json!({"alpha": sa, "y": rs.span_y, "cl": rs.span_cl, "clc": rs.span_clc, "ai": rs.span_ai_deg});
+                if viscous {
+                    let d = v.profile_drag(&w, &rs, &sets, a.speed, nu);
+                    sp["cd"] = json!(d.span_cd);
+                    sp["clMax"] = json!(d.span_cl_max);
+                    sp["stalled"] = json!(d.span_stalled);
+                }
+                sp
+            };
             let r = v.reference;
             let m = &v.mesh;
-            let mesh_pts: Vec<[f64; 3]> = m.pts.clone();
             Ok(json!({
                 "reference": {"area": r.area, "span": r.span, "mac": r.mac, "macXle": r.mac_x_le, "macY": r.mac_y, "aspectRatio": r.aspect_ratio, "sweepC4": r.sweep_c4_deg},
                 "xRef": v.x_ref,
                 "panels": v.panel_count(),
-                "mesh": {"nc": m.nc, "ns": m.ns, "pts": mesh_pts},
+                "method": a.method,
+                "mach": mach,
+                "polars": polar_info,
+                "mesh": {"nc": m.nc, "ns": m.ns, "pts": m.pts.clone()},
                 "points": pts,
-                "span": {"alpha": sa, "y": rs.span_y, "cl": rs.span_cl, "clc": rs.span_clc, "ai": rs.span_ai_deg},
+                "span": span,
                 "dcp": rs.dcp,
             }))
         }
@@ -608,5 +733,19 @@ mod tests {
         assert!((cl - 0.37).abs() < 0.01, "CL {cl}");
         assert!(r["points"][0]["cl"].as_f64().unwrap().abs() < 1e-6);
         assert!(dispatch("wing_solve", json!({"sections": [{"y": 0.0, "chord": 1.0}, {"y": 3.0, "chord": 1.0, "airfoil": "lib:nonexistent"}]})).is_err());
+    }
+
+    #[test]
+    fn wing_viscous_methods() {
+        let secs = json!([{"y": 0.0, "chord": 0.25, "airfoil": "naca:2412"}, {"y": 1.0, "chord": 0.25, "airfoil": "naca:2412"}]);
+        for m in ["vlm_visc", "llt"] {
+            let r = dispatch("wing_solve", json!({"sections": secs, "method": m, "speed": 20.0, "alphas": [2.0, 6.0], "nc": 8, "nHalf": 12})).unwrap();
+            let p = &r["points"][1];
+            assert!(p["converged"].as_bool().unwrap(), "{m}");
+            let (cl, cd) = (p["cl"].as_f64().unwrap(), p["cd"].as_f64().unwrap());
+            assert!(cl > 0.55 && cl < 0.8 && cd > 0.02 && cd < 0.04, "{m}: CL {cl} CD {cd}");
+        }
+        let e = dispatch("wing_solve", json!({"sections": [{"y": 0.0, "chord": 0.25}, {"y": 1.0, "chord": 0.25}], "method": "llt", "alphas": [2.0]}));
+        assert!(e.is_err());
     }
 }

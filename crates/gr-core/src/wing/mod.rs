@@ -1,6 +1,8 @@
 //! Kanat geometrisi (XFLR5 tanımına yakın): yarı kanat bölümleri, simetrik.
 //! Eksenler: x akış yönünde (geriye), y sağ kanat, z yukarı.
 
+pub mod llt;
+pub mod polars;
 pub mod vlm;
 
 use crate::airfoil::{edit::camber_line, Airfoil};
@@ -16,6 +18,17 @@ pub struct Section {
     pub dihedral_deg: f64,
     pub twist_deg: f64,
     pub airfoil: Option<Airfoil>,
+}
+
+/// Açıklık istasyonu: bölümler arası doğrusal ara değer
+#[derive(Debug, Clone, Copy)]
+pub struct Station {
+    pub chord: f64,
+    pub offset: f64,
+    pub twist_deg: f64,
+    /// bölüm aralığı (seg, seg+1) ve ağırlık
+    pub seg: usize,
+    pub f: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +103,16 @@ impl Wing {
             aspect_ratio: span * span / full,
             sweep_c4_deg: sweep_num / area,
         }
+    }
+
+    /// |y|'deki istasyon: veter, HK x'i, burulma ve hangi iki bölüm arasında (k, k+1; ağırlık f).
+    pub fn station(&self, y: f64) -> Station {
+        let s = &self.sections;
+        let ya = y.abs().min(s.last().unwrap().y);
+        let k = (0..s.len() - 1).find(|&k| ya <= s[k + 1].y).unwrap_or(s.len() - 2);
+        let f = ((ya - s[k].y) / (s[k + 1].y - s[k].y)).clamp(0.0, 1.0);
+        let l = |a: f64, b: f64| a + f * (b - a);
+        Station { chord: l(s[k].chord, s[k + 1].chord), offset: l(s[k].offset, s[k + 1].offset), twist_deg: l(s[k].twist_deg, s[k + 1].twist_deg), seg: k, f }
     }
 
     /// Bölüm hücum kenarı z'si (dihedral birikimi)

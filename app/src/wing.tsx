@@ -17,13 +17,31 @@ interface Row {
   airfoil: string;
 }
 
+type Method = "vlm" | "vlm_visc" | "llt";
+
+interface WingPoint {
+  alpha: number;
+  cl: number;
+  cdi: number;
+  cdv?: number;
+  cd?: number;
+  cm: number;
+  e: number | null;
+  converged: boolean;
+  clipped?: boolean;
+  stalled?: number;
+}
+
 interface WingResult {
   reference: { area: number; span: number; mac: number; macXle: number; macY: number; aspectRatio: number; sweepC4: number };
   xRef: number;
   panels: number;
   mesh: { nc: number; ns: number; pts: number[][] };
-  points: { alpha: number; cl: number; cdi: number; cm: number; e: number | null }[];
-  span: { alpha: number; y: number[]; cl: number[]; clc: number[]; ai: number[] };
+  points: WingPoint[];
+  span: { alpha: number; y: number[]; cl: number[]; clc: number[]; ai: number[]; cd?: number[]; clMax?: number[]; stalled?: boolean[] };
+  method: Method;
+  mach: number;
+  polars: { airfoil: string; re: number[]; clMax: number[] }[];
   dcp: number[];
 }
 
@@ -48,6 +66,11 @@ export function WingWorkspace({ t }: { t: Strings }) {
   const [aTo, setATo] = useState(12);
   const [aStep, setAStep] = useState(2);
   const [spanAlpha, setSpanAlpha] = useState(4);
+  const [method, setMethod] = useState<Method>("vlm");
+  const [speed, setSpeed] = useState(20);
+  const [altitude, setAltitude] = useState(0);
+  const [ncrit, setNcrit] = useState(9);
+  const [xfoilMode, setXfoilMode] = useState(false);
   const [res, setRes] = useState<WingResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -81,13 +104,13 @@ export function WingWorkspace({ t }: { t: Strings }) {
       const alphas: number[] = [];
       for (let a = aFrom; a <= aTo + 1e-9 && alphas.length < 60 && aStep > 0; a += aStep) alphas.push(Math.round(a * 1000) / 1000);
       setBusy(true);
-      call<WingResult>("wing_solve", { sections, nc, nHalf, alphas, spanAlpha })
+      call<WingResult>("wing_solve", { sections, nc, nHalf, alphas, spanAlpha, method, speed, altitude, ncrit, xfoilMode })
         .then((r) => id === req.current && (setRes(r), setError(null)))
         .catch((e) => id === req.current && setError(String(e.message ?? e)))
         .finally(() => id === req.current && setBusy(false));
     }, 300);
     return () => clearTimeout(timer);
-  }, [rows, nc, nHalf, aFrom, aTo, aStep, spanAlpha]);
+  }, [rows, nc, nHalf, aFrom, aTo, aStep, spanAlpha, method, speed, altitude, ncrit, xfoilMode]);
 
   // ---- planform (üstten): hücum ve firar kenarı, iki yarı ----
   const planform: Series[] = [];
@@ -119,6 +142,12 @@ export function WingWorkspace({ t }: { t: Strings }) {
     const cur = res.points.find((p) => Math.abs(p.alpha - res.span.alpha) < 1e-9);
     spanSeries.push({ x: res.span.y, y: res.span.cl, color: col, width: 1.6, label: t.localCl });
     spanSeries.push({ x: res.span.y, y: res.span.clc, color: "var(--ink)", width: 1.2, dash: "5 3", label: "cl·c / MAC" });
+    if (res.span.clMax) {
+      spanSeries.push({ x: res.span.y, y: res.span.clMax, color: "var(--test)", width: 1.2, dash: "6 3", label: t.localClMax });
+      const st = res.span.stalled ?? [];
+      const sy = res.span.y.filter((_, k) => st[k]);
+      if (sy.length) spanSeries.push({ x: sy, y: res.span.cl.filter((_, k) => st[k]), color: "var(--test)", markers: true, noLine: true, label: t.stalledStations });
+    }
     if (cur) {
       // Aynı CL'deki eliptik dağılım: cl·c/MAC = 4·S·CL/(π·b·MAC)·√(1−(2y/b)²)
       const ys = Array.from({ length: 81 }, (_, k) => -r.span / 2 + (r.span * k) / 80);
@@ -127,6 +156,16 @@ export function WingWorkspace({ t }: { t: Strings }) {
     }
   }
   const cur = res?.points.find((p) => Math.abs(p.alpha - (res?.span.alpha ?? NaN)) < 1e-9);
+  const viscousRes = !!res && res.method !== "vlm";
+  const summary = (() => {
+    if (!viscousRes || !res) return null;
+    const ok = res.points.filter((p) => p.converged);
+    if (!ok.length) return null;
+    const best = ok.reduce((m, p) => (p.cl > m.cl ? p : m));
+    const st = ok.find((p) => (p.stalled ?? 0) > 0);
+    const atEnd = best.alpha === Math.max(...ok.map((p) => p.alpha));
+    return { clMax: best.cl, alphaClMax: best.alpha, firstStall: st ? st.alpha : null, atEnd };
+  })();
 
   return (
     <div class="workspace">
@@ -186,7 +225,41 @@ export function WingWorkspace({ t }: { t: Strings }) {
         </section>
 
         <section>
-          <h3>{t.vlmSettings}</h3>
+          <h3>{t.wingAnalysis}</h3>
+          <label class="field">
+            <span>{t.method}</span>
+            <select value={method} onChange={(e) => setMethod(e.currentTarget.value as Method)}>
+              <option value="vlm">{t.methodVlm}</option>
+              <option value="vlm_visc">{t.methodVlmVisc}</option>
+              <option value="llt">{t.methodLlt}</option>
+            </select>
+          </label>
+          {method !== "vlm" && (
+            <>
+              <div class="grid2f">
+                <label class="field">
+                  <span>{t.speed} [m/s]</span>
+                  <input type="number" min={1} step={1} value={speed} onInput={(e) => setSpeed(Number(e.currentTarget.value) || 20)} />
+                </label>
+                <label class="field">
+                  <span>{t.altitude} [m]</span>
+                  <input type="number" step={100} value={altitude} onInput={(e) => setAltitude(Number(e.currentTarget.value) || 0)} />
+                </label>
+                <label class="field">
+                  <span>Ncrit</span>
+                  <input type="number" step={0.5} min={0.5} max={20} value={ncrit} onInput={(e) => setNcrit(Number(e.currentTarget.value) || 9)} />
+                </label>
+                <label class="field">
+                  <span>{t.frictionModel}</span>
+                  <select value={xfoilMode ? "x" : "c"} onChange={(e) => setXfoilMode(e.currentTarget.value === "x")}>
+                    <option value="c">{t.modelCalibrated}</option>
+                    <option value="x">{t.modelXfoil}</option>
+                  </select>
+                </label>
+              </div>
+              <p class="note">{method === "llt" ? t.lltNote : t.vlmViscNote}</p>
+            </>
+          )}
           <div class="grid2f">
             <label class="field">
               <span>{t.chordPanels}</span>
@@ -215,7 +288,7 @@ export function WingWorkspace({ t }: { t: Strings }) {
             <span>{t.spanAlpha}</span>
             <input type="number" step={0.5} value={spanAlpha} onInput={(e) => setSpanAlpha(Number(e.currentTarget.value))} />
           </label>
-          <p class="note">{t.vlmNote}</p>
+          {method === "vlm" && <p class="note">{t.vlmNote}</p>}
         </section>
 
         {res && (
@@ -241,7 +314,7 @@ export function WingWorkspace({ t }: { t: Strings }) {
 
       <div class="plots">
         {error && <p class="error">{error}</p>}
-        {busy && <p class="note">{t.computing}</p>}
+        {busy && <p class="note">{method === "vlm" ? t.computing : t.computingPolars}</p>}
         <Plot title={t.planform} height={240} equalAspect xLabel="y [m]" yLabel="−x [m]" series={planform} />
         {res && (
           <>
@@ -250,20 +323,60 @@ export function WingWorkspace({ t }: { t: Strings }) {
               <dl class="readout big four">
                 <dt>CL</dt>
                 <dd>{num(cur.cl, 4)}</dd>
-                <dt>CDi</dt>
-                <dd>{num(cur.cdi, 5)}</dd>
+                <dt>{viscousRes ? "CD" : "CDi"}</dt>
+                <dd>{num(viscousRes ? cur.cd ?? cur.cdi : cur.cdi, 5)}</dd>
                 <dt>Cm</dt>
                 <dd>{num(cur.cm, 4)}</dd>
-                <dt>e</dt>
-                <dd>{cur.e == null ? "—" : num(cur.e, 3)}</dd>
+                <dt>{viscousRes ? "L/D" : "e"}</dt>
+                <dd>{viscousRes ? num(cur.cl / (cur.cd ?? cur.cdi), 1) : cur.e == null ? "—" : num(cur.e, 3)}</dd>
               </dl>
+            )}
+            {viscousRes && cur && (
+              <p class="note">
+                CDi {num(cur.cdi, 5)}, {t.profileDrag} {num(cur.cdv ?? 0, 5)}
+                {cur.e != null && <>, e {num(cur.e, 3)}</>}
+                {summary && (
+                  <>
+                    {/* VLM doğrusal: CL max anlamsız; yalnız LLT'de */}
+                    {res.method === "llt" && (
+                      <>
+                        {" · "}CL max {num(summary.clMax, 3)} ({num(summary.alphaClMax, 1)}°)
+                        {summary.atEnd && <span class="warn" title={t.stallNotReached}> *</span>}
+                      </>
+                    )}
+                    {summary.firstStall != null && <>{" · "}{t.stallOnset} {num(summary.firstStall, 1)}°</>}
+                  </>
+                )}
+              </p>
+            )}
+            {res.points.some((p) => !p.converged) && <p class="error">{t.wingNotConverged(res.points.filter((p) => !p.converged).map((p) => p.alpha).join(", "))}</p>}
+            {summary?.atEnd && res.method === "llt" && <p class="note">* {t.stallNotReached}</p>}
+            {res.points.some((p) => p.clipped) && <p class="note">{t.polarRangeWarning}</p>}
+            {res.polars.length > 0 && (
+              <p class="note">
+                {t.polarsUsed}:{" "}
+                {Array.from(new Map(res.polars.map((p) => [p.airfoil, p])).values())
+                  .map((p) => `${p.airfoil.replace(/^(naca|lib):/, "")} @ Re ${p.re.map((r) => (r / 1e5).toFixed(1)).join("/")}·10⁵ (Cl max ${p.clMax.map((c) => c.toFixed(2)).join("/")})`)
+                  .join("; ")}
+                {res.mach > 0.1 && `, M = ${num(res.mach, 2)}`}
+              </p>
             )}
             <Plot title={`${t.spanLoad}, α = ${num(res.span.alpha, 1)}°`} height={260} xLabel="y [m]" yLabel="cl" series={spanSeries} />
             <div class="grid2">
               <Plot title="CL – α" height={240} xLabel="α [°]" yLabel="CL" series={[{ x: pts.map((p) => p.alpha), y: pts.map((p) => p.cl), color: col, markers: true }]} />
-              <Plot title="CL – CDi" height={240} xLabel="CDi" yLabel="CL" series={[{ x: pts.map((p) => p.cdi), y: pts.map((p) => p.cl), color: col, markers: true }]} />
+              <Plot
+                title={viscousRes ? "CL – CD" : "CL – CDi"}
+                height={240}
+                xLabel={viscousRes ? "CD" : "CDi"}
+                yLabel="CL"
+                series={[{ x: pts.map((p) => (viscousRes ? p.cd ?? p.cdi : p.cdi)), y: pts.map((p) => p.cl), color: col, markers: true }]}
+              />
               <Plot title="Cm – α" height={240} xLabel="α [°]" yLabel="Cm" series={[{ x: pts.map((p) => p.alpha), y: pts.map((p) => p.cm), color: col, markers: true }]} />
+              {viscousRes ? (
+                <Plot title="L/D – α" height={240} xLabel="α [°]" yLabel="L/D" series={[{ x: pts.map((p) => p.alpha), y: pts.map((p) => p.cl / (p.cd ?? p.cdi)), color: col, markers: true }]} />
+              ) : (
               <Plot title="e – α" height={240} xLabel="α [°]" yLabel="e" series={[{ x: pts.filter((p) => p.e != null && Math.abs(p.cl) > 0.05).map((p) => p.alpha), y: pts.filter((p) => p.e != null && Math.abs(p.cl) > 0.05).map((p) => p.e as number), color: col, markers: true }]} />
+              )}
             </div>
           </>
         )}

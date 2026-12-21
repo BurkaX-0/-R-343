@@ -66,7 +66,11 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - [x] Kanat geometrisi: yarı kanat bölümleri (y, veter, HK kaçıklığı, dihedral, burulma, profil: NACA / kütüphane), referans değerler (alan, açıklık, AR, MAC ve konumu, ¼ veter oku; yamuk kanatta analitikle birebir)
 - [x] VLM (halka girdap, kamburlu yüzey, Trefftz düzleminde indüklenmiş sürükleme, θ-ortası değerlendirme): eliptik kanatta e = 0.9996; AeroSandbox VLM'e CL %0.05, CDi %0.1–2.2 (yakın alan / Trefftz farkı); NACA 4412 kanatta α₀ ince profil kuramına (−4.15°) yakınsıyor; Cm %2
 - [x] Arayüz: bölüm tablosu, planform (MAC, moment referansı), bağımlılıksız 3D görünüm (ΔCp renkli, sürükle/klavye ile döndürme), CL–α, CL–CDi, Cm–α, e–α, eliptik referanslı açıklık yük dağılımı
-- [ ] Profil sürüklemesi ve tutunma kaybı: 2D viskoz polarlardan (XFLR5 gibi) — doğrusal olmayan taşıma çizgisi + VLM viskoz düzeltmesi
+- [x] Profil polar tabloları: her bölüm profili için kanadın Re aralığını kapsayan 1–3 Re'de viskoz polar (α −6…18°), önbellekli; α'ya / stall öncesi dalda Cl'ye göre ara değer, Re'de log ara değer
+- [x] Doğrusal olmayan taşıma çizgisi (Newton; dar uç şeritlerinde basit yineleme salınıyordu): ideal polarla eliptik kanatta Prandtl'a %1, dikdörtgen AR 8'de Glauert'e (CLα 4.84/4.86, e 0.937) uyumlu; gerçek polarla stall sonrası dahil yakınsıyor
+- [x] VLM + profil sürüklemesi (XFLR5 gibi): şerit cl → polardan cd; cl > yerel Cl max şeritleri tutunma kaybı olarak işaretlenir
+- [x] Arayüz: yöntem seçimi, hız/irtifa/Ncrit/model, toplam CD, L/D, CL max (LLT; aralık sonu uyarısı), tutunma kaybı başlangıcı, açıklıkta yerel Cl max çizgisi ve stall işaretleri
+- [ ] Rüzgâr tüneli verisiyle kanat doğrulaması (NACA raporları: dikdörtgen/sivrilen kanat CL–α, CLmax)
 - [ ] Kuyruk, gövde, çoklu yüzey; stabilite
 - Çok bölmeli kanat (kiriş, ok açısı, dihedral, burulma), yatay/dikey kuyruk, gövde
 - Çözücüler: LLT (doğrusal olmayan), VLM, 3D panel
