@@ -5,9 +5,11 @@
 //! firar kenarı orta noktası (1,0) olur.
 
 pub mod db;
+pub mod edit;
 pub mod io;
 pub mod naca;
 pub mod panel;
+pub mod polar;
 pub mod spline;
 pub mod viscous;
 

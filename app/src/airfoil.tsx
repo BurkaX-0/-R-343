@@ -32,7 +32,21 @@ interface LibItem {
   m: number;
 }
 
+interface PolarSummary {
+  clMax: number;
+  alphaClMax: number;
+  stallInRange: boolean;
+  cdMin: number;
+  clAtCdMin: number;
+  ldMax: number;
+  alphaLdMax: number;
+  liftSlope: number | null;
+  alphaZeroLift: number | null;
+  cm0: number | null;
+}
+
 interface StoredPolar {
+  summary?: PolarSummary | null;
   label: string;
   color: string;
   pts: PolarPoint[];
@@ -51,7 +65,13 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
   const [libTMax, setLibTMax] = useState("");
   const [libHits, setLibHits] = useState<{ total: number; items: LibItem[] }>({ total: 0, items: [] });
   const [libId, setLibId] = useState("e387");
+  const [baseFoil, setBaseFoil] = useState<AirfoilData | null>(null);
   const [foil, setFoil] = useState<AirfoilData | null>(null);
+  // ---- geometri düzenleme (boş alan = değiştirme) ----
+  const [editT, setEditT] = useState("");
+  const [editM, setEditM] = useState("");
+  const [flapDeg, setFlapDeg] = useState("");
+  const [hingeX, setHingeX] = useState("0.75");
   // ---- analiz ----
   const [mode, setMode] = useState<Mode>("viscous");
   const [view, setView] = useState<View>("point");
@@ -80,8 +100,10 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
   const [error, setError] = useState<string | null>(null);
   const reqId = useRef(0);
 
-  const re = parseNum(reText);
-  const reValid = Number.isFinite(re) && re >= 1e3 && re <= 1e9;
+  // Birden çok Re: ";" veya boşlukla ayrılır (virgül ondalık ayıracı olabilir)
+  const reList = reText.split(/[;\s]+/).filter((v) => v !== "").map(parseNum);
+  const re = reList[0] ?? NaN;
+  const reValid = reList.length > 0 && reList.length <= 6 && reList.every((r) => Number.isFinite(r) && r >= 1e3 && r <= 1e9);
 
   useEffect(() => {
     const req =
@@ -90,8 +112,41 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
         : source === "lib"
           ? call<AirfoilData>("lib_load", { id: libId, panels })
           : call<AirfoilData>("naca", { designation, verticalThickness: vertical, closedTe, panels });
-    req.then((f) => (setFoil(f), setError(null))).catch((e) => setError(String(e.message ?? e)));
+    req.then((f) => (setBaseFoil(f), setError(null))).catch((e) => setError(String(e.message ?? e)));
   }, [source, designation, vertical, closedTe, panels, fileText, libId]);
+
+  // Geometri düzenleme: hedef kalınlık/kamber (%) ve flap
+  const editActive = editT.trim() !== "" || editM.trim() !== "" || (flapDeg.trim() !== "" && parseNum(flapDeg) !== 0);
+  useEffect(() => {
+    if (!baseFoil) return;
+    if (!editActive) {
+      setFoil(baseFoil);
+      return;
+    }
+    const tT = editT.trim() === "" ? NaN : parseNum(editT) / 100;
+    const tM = editM.trim() === "" ? NaN : parseNum(editM) / 100;
+    const ts = Number.isFinite(tT) ? tT / baseFoil.maxThickness : 1;
+    let cs = 1;
+    if (Number.isFinite(tM)) {
+      if (Math.abs(baseFoil.maxCamber) < 1e-4) {
+        setError(t.noCamberToScale);
+        return;
+      }
+      cs = tM / baseFoil.maxCamber;
+    }
+    const fd = flapDeg.trim() === "" ? 0 : parseNum(flapDeg);
+    const hx = parseNum(hingeX);
+    if (![ts, cs, fd, hx].every(Number.isFinite)) return;
+    const timer = setTimeout(() => {
+      call<AirfoilData>("edit_airfoil", {
+        name: baseFoil.name, x: baseFoil.x, y: baseFoil.y,
+        thicknessScale: ts, camberScale: cs, flapDeg: fd, hingeX: hx, panels,
+      })
+        .then((f) => (setFoil(f), setError(null)))
+        .catch((e) => setError(String(e.message ?? e)));
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [baseFoil, editT, editM, flapDeg, hingeX]);
 
   // Kütüphane araması (yazarken, kısa gecikmeyle)
   useEffect(() => {
@@ -160,27 +215,32 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     download(await call<string>("export_dat", { name: foil.name, x: foil.x, y: foil.y }), `${safe(foil.name)}.dat`);
   };
 
-  const conditions = () => `Re = ${fmtRe(re)}, Ncrit = ${ncrit}${xfoilMode ? ", XFOIL" : ""}`;
+  const conditions = (r: number = re) => `Re = ${fmtRe(r)}, Ncrit = ${ncrit}${xfoilMode ? ", XFOIL" : ""}`;
 
-  const runPolar = () => {
+  const runPolar = async () => {
     if (!foil || !reValid || aStep <= 0 || aTo < aFrom) return;
     const alphas: number[] = [];
     for (let a = aFrom; a <= aTo + 1e-9 && alphas.length < 200; a += aStep) alphas.push(Math.round(a * 1000) / 1000);
     setPolarBusy(true);
-    call<PolarPoint[]>("polar", { ...viscArgs(), alphas })
-      .then((pts) => {
+    try {
+      for (const r of reList) {
+        const pts = await call<PolarPoint[]>("polar", { ...viscArgs(), re: r, alphas });
+        const summary = await call<PolarSummary | null>("polar_summary", { points: pts }).catch(() => null);
         setPolars((ps) => {
-          const label = `${foil.name}, ${conditions()}`;
+          const label = `${foil.name}, ${conditions(r)}`;
           const rest = ps.filter((p) => p.label !== label);
           const used = new Set(rest.map((p) => p.color));
           const color = POLAR_COLORS.find((c) => !used.has(c)) ?? POLAR_COLORS[rest.length % POLAR_COLORS.length];
-          return [...rest, { label, color, pts }].slice(-6);
+          return [...rest, { label, color, pts, summary }].slice(-6);
         });
         setView("polar");
-        setError(null);
-      })
-      .catch((e) => setError(String(e.message ?? e)))
-      .finally(() => setPolarBusy(false));
+      }
+      setError(null);
+    } catch (e: any) {
+      setError(String(e?.message ?? e));
+    } finally {
+      setPolarBusy(false);
+    }
   };
 
   const exportPolarCsv = () => {
@@ -337,6 +397,32 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
                 <dd>{pct(foil.teGap)}</dd>
                 <dd class="at" />
               </dl>
+              <details class="edit" open={editActive}>
+                <summary>{t.editGeometry}</summary>
+                <div class="grid2f">
+                  <label class="field">
+                    <span>{t.thickness} %</span>
+                    <input inputMode="decimal" placeholder={baseFoil ? num(baseFoil.maxThickness * 100, 2) : ""} value={editT} onInput={(e) => setEditT(e.currentTarget.value)} />
+                  </label>
+                  <label class="field">
+                    <span>{t.camber} %</span>
+                    <input inputMode="decimal" placeholder={baseFoil ? num(baseFoil.maxCamber * 100, 2) : ""} value={editM} onInput={(e) => setEditM(e.currentTarget.value)} />
+                  </label>
+                  <label class="field">
+                    <span>{t.flapAngle}</span>
+                    <input inputMode="decimal" placeholder="0" value={flapDeg} onInput={(e) => setFlapDeg(e.currentTarget.value)} />
+                  </label>
+                  <label class="field">
+                    <span>{t.hingeX}</span>
+                    <input inputMode="decimal" value={hingeX} onInput={(e) => setHingeX(e.currentTarget.value)} />
+                  </label>
+                </div>
+                {editActive && (
+                  <button class="plain" onClick={() => (setEditT(""), setEditM(""), setFlapDeg(""))}>
+                    {t.resetEdit}
+                  </button>
+                )}
+              </details>
               <button class="plain" onClick={exportDat}>
                 {t.exportDat}
               </button>
@@ -363,7 +449,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
               <label class="field">
                 <span>{t.reynolds}</span>
                 <input value={reText} class={reValid ? "" : "invalid"} onInput={(e) => setReText(e.currentTarget.value)} />
-                <small class="hint">{reValid ? fmtRe(re) : t.reRange}</small>
+                <small class="hint">{!reValid ? t.reRange : reList.length > 1 ? t.reListHint(reList.length) : fmtRe(re)}</small>
               </label>
               <button class="link" onClick={() => setShowReCalc((v) => !v)}>
                 {t.reFromFlight}
@@ -553,6 +639,45 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
                 <button class="plain" onClick={exportPolarCsv}>
                   {t.exportCsv}
                 </button>
+                <table class="summary">
+                  <thead>
+                    <tr>
+                      <th />
+                      <th>Cl max (α)</th>
+                      <th>Cd min (Cl)</th>
+                      <th>Cl/Cd max (α)</th>
+                      <th>dCl/dα [1/°]</th>
+                      <th>α₀ [°]</th>
+                      <th>Cm₀</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {polars.map((p) => {
+                      const s = p.summary;
+                      const opt = (v: number | null | undefined, d: number) => (v == null ? "—" : num(v, d));
+                      return (
+                        <tr key={p.label}>
+                          <td><span class="swatch" style={{ background: p.color }} /></td>
+                          {s ? (
+                            <>
+                              <td>
+                                {num(s.clMax, 3)} ({num(s.alphaClMax, 1)}°){!s.stallInRange && <span class="warn" title={t.stallNotReached}> *</span>}
+                              </td>
+                              <td>{num(s.cdMin, 5)} ({num(s.clAtCdMin, 2)})</td>
+                              <td>{num(s.ldMax, 1)} ({num(s.alphaLdMax, 1)}°)</td>
+                              <td>{opt(s.liftSlope, 4)}</td>
+                              <td>{opt(s.alphaZeroLift, 2)}</td>
+                              <td>{opt(s.cm0, 4)}</td>
+                            </>
+                          ) : (
+                            <td colSpan={6}>—</td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {polars.some((p) => p.summary && !p.summary.stallInRange) && <p class="note">* {t.stallNotReached}</p>}
                 <div class="grid2">
                   <Plot title="Cl – α" height={260} xLabel="α [°]" yLabel="Cl" series={polarPlot("alphaCl")} />
                   <Plot title="Cl – Cd" height={260} xLabel="Cd" yLabel="Cl" series={polarPlot("cdCl")} />

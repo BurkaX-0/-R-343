@@ -28,7 +28,9 @@ pub struct AirfoilDto {
 
 impl From<&Airfoil> for AirfoilDto {
     fn from(a: &Airfoil) -> Self {
-        let p = a.section_props();
+        // Kesit özellikleri veter çizgisine (hücum–firar kenarı) göre:
+        // flaplı ya da döndürülmüş profilde de doğru kamber.
+        let p = a.normalized().section_props();
         AirfoilDto {
             name: a.name.clone(),
             x: a.x.clone(),
@@ -70,6 +72,37 @@ struct LibSearchArgs {
 
 fn default_limit() -> usize {
     200
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditArgs {
+    name: String,
+    x: Vec<f64>,
+    y: Vec<f64>,
+    #[serde(default = "one")]
+    thickness_scale: f64,
+    #[serde(default = "one")]
+    camber_scale: f64,
+    /// Flap açısı [°] (0: yok), mafsal x/c ve y/t
+    #[serde(default)]
+    flap_deg: f64,
+    #[serde(default = "default_hinge")]
+    hinge_x: f64,
+    #[serde(default = "half")]
+    hinge_y: f64,
+    #[serde(default)]
+    panels: usize,
+}
+
+fn yes() -> bool {
+    true
+}
+fn half() -> f64 {
+    0.5
+}
+fn default_hinge() -> f64 {
+    0.75
 }
 
 #[derive(Deserialize)]
@@ -226,6 +259,57 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             }
             Ok(json!(AirfoilDto::from(&foil)))
         }
+        "edit_airfoil" => {
+            let a: EditArgs = args(input)?;
+            if !(a.thickness_scale > 0.0 && a.thickness_scale < 5.0) || !a.camber_scale.is_finite() || a.camber_scale.abs() > 10.0 {
+                return Err("scale out of range".into());
+            }
+            if a.flap_deg.abs() > 45.0 {
+                return Err("flap deflection must be within ±45°".into());
+            }
+            let base = Airfoil::new(a.name, a.x, a.y).map_err(|e| e.to_string())?;
+            let mut foil = gr_core::airfoil::edit::scale_thickness_camber(&base, a.thickness_scale, a.camber_scale).map_err(|e| e.to_string())?;
+            if (a.thickness_scale - 1.0).abs() > 1e-9 || (a.camber_scale - 1.0).abs() > 1e-9 {
+                let p = foil.section_props();
+                foil.name = format!("{} (t {:.1}%, m {:.1}%)", foil.name, p.max_thickness * 100.0, p.max_camber * 100.0);
+            }
+            if a.flap_deg != 0.0 {
+                foil = gr_core::airfoil::edit::flap(&foil, a.hinge_x, a.hinge_y, a.flap_deg).map_err(|e| e.to_string())?;
+            }
+            let n = if a.panels > 0 { a.panels } else { base.len() };
+            Ok(json!(AirfoilDto::from(&foil.repanel(n.clamp(20, MAX_PANELS)))))
+        }
+        "polar_summary" => {
+            #[derive(Deserialize)]
+            struct P {
+                alpha: f64,
+                cl: f64,
+                cd: f64,
+                cm: f64,
+                #[serde(default = "yes")]
+                converged: bool,
+            }
+            #[derive(Deserialize)]
+            struct A {
+                points: Vec<P>,
+            }
+            let a: A = args(input)?;
+            let pts: Vec<gr_core::airfoil::polar::Pt> = a
+                .points
+                .iter()
+                .filter(|p| p.converged)
+                .map(|p| gr_core::airfoil::polar::Pt { alpha: p.alpha, cl: p.cl, cd: p.cd, cm: p.cm })
+                .collect();
+            let fin = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
+            Ok(match gr_core::airfoil::polar::summarize(&pts) {
+                None => Value::Null,
+                Some(s) => json!({
+                    "clMax": s.cl_max, "alphaClMax": s.alpha_cl_max, "stallInRange": s.stall_in_range,
+                    "cdMin": s.cd_min, "clAtCdMin": s.cl_at_cd_min, "ldMax": s.ld_max, "alphaLdMax": s.alpha_ld_max,
+                    "liftSlope": fin(s.lift_slope), "alphaZeroLift": fin(s.alpha_zero_lift), "cm0": fin(s.cm0),
+                }),
+            })
+        }
         "export_dat" => {
             let a: ExportArgs = args(input)?;
             let foil = Airfoil::new(a.name, a.x, a.y).map_err(|e| e.to_string())?;
@@ -337,5 +421,37 @@ mod tests {
         let v = r;
         let n = v["x"].as_array().unwrap().len();
         assert!((120..=121).contains(&n), "n={n}");
+    }
+
+    #[test]
+    fn edit_command() {
+        let f = dispatch("naca", json!({"designation": "0012", "panels": 160})).unwrap();
+        let e = dispatch("edit_airfoil", json!({"name": "n", "x": f["x"], "y": f["y"], "thicknessScale": 1.5, "panels": 160})).unwrap();
+        assert!((e["maxThickness"].as_f64().unwrap() - 0.18).abs() < 0.002);
+        let e = dispatch("edit_airfoil", json!({"name": "n", "x": f["x"], "y": f["y"], "flapDeg": 5.0})).unwrap();
+        let r = dispatch("inviscid", json!({"x": e["x"], "y": e["y"], "alphas": [0.0]})).unwrap();
+        assert!((r[0]["cl"].as_f64().unwrap() - 0.37).abs() < 0.02);
+        assert!(dispatch("edit_airfoil", json!({"name": "n", "x": f["x"], "y": f["y"], "flapDeg": 60.0})).is_err());
+    }
+
+    #[test]
+    fn polar_summary_naca0012() {
+        let f = dispatch("naca", json!({"designation": "0012", "panels": 160})).unwrap();
+        let alphas: Vec<f64> = (-2..=6).map(|a| a as f64).collect();
+        let p = dispatch("polar", json!({"x": f["x"], "y": f["y"], "re": 1e6, "alphas": alphas, "xfoilMode": true})).unwrap();
+        let s = dispatch("polar_summary", json!({"points": p})).unwrap();
+        // XFOIL NACA 0012 Re 1e6: α0L = 0, dCl/dα ≈ 0.107/° (0–4°: 0.2142, 0.4278)
+        let k = s["liftSlope"].as_f64().unwrap();
+        assert!((k - 0.107).abs() < 0.006, "eğim {k}");
+        assert!(s["alphaZeroLift"].as_f64().unwrap().abs() < 0.05);
+        assert!(!s["stallInRange"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn flapped_camber_is_chord_relative() {
+        let f = dispatch("naca", json!({"designation": "2412", "panels": 160})).unwrap();
+        let e = dispatch("edit_airfoil", json!({"name": "n", "x": f["x"], "y": f["y"], "flapDeg": 10.0})).unwrap();
+        let m = e["maxCamber"].as_f64().unwrap();
+        assert!(m > 0.02 && m < 0.06, "kamber {m}");
     }
 }

@@ -245,3 +245,16 @@ button { font: inherit; color: inherit; }
 .grid2 > *, .plot { min-width: 0; }
 
 .plots > .plain, .plots > .seg { justify-self: start; }
+
+/* Geometri düzenleme */
+.edit { margin: 0 0 12px; border-top: 1px solid var(--rule); padding-top: 8px; }
+.edit summary { cursor: pointer; color: var(--ink-2); margin-bottom: 8px; }
+.edit summary:focus-visible { outline: 2px solid var(--data); outline-offset: 2px; }
+.grid2f { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; }
+
+/* Polar özeti */
+.summary { border-collapse: collapse; margin: 10px 0 14px; font-variant-numeric: tabular-nums; font-size: var(--t-1); }
+.summary th { text-align: right; font-weight: 400; color: var(--ink-2); padding: 3px 10px; border-bottom: 1px solid var(--rule); }
+.summary td { text-align: right; padding: 3px 10px; border-bottom: 1px solid var(--film); }
+.summary td:first-child, .summary th:first-child { padding-left: 0; text-align: left; }
+.summary .warn { color: var(--test); }
