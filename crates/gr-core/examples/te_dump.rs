@@ -12,6 +12,11 @@ fn main() {
         println!("{nm} x={:.4} ue={:.4} θ={:.3e} δ*={:.3e} H={:.3} cf={:+.2e}", s.x[i], s.ue[i], s.theta[i], s.dstar[i], s.hk[i], s.cf[i]);
     };
     let nu = r.upper.x.len(); let nl = r.lower.x.len(); let nwk = r.wake.x.len();
+    if std::env::var("UPPER").is_ok() {
+        let idx: Vec<usize> = (0..nu).filter(|&i| r.upper.x[i] < 0.7).step_by(3).collect();
+        show("U", &r.upper, idx);
+        return;
+    }
     show("U", &r.upper, (nu - 4..nu).collect());
     show("L", &r.lower, (nl - 4..nl).collect());
     show("W", &r.wake, (0..nwk).collect());

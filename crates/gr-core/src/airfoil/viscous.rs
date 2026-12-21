@@ -255,12 +255,19 @@ struct Problem {
     gap: f64,
 }
 
+/// Aralık büyütme oranı: uç oranların aritmetik ortalaması. (XFOIL AXSET'teki
+/// karesel ortalama + DAX denendi: MH121'deki geçiş farkını gidermedi, NACA 4415
+/// Re 3e5'te yakınsamayı bozdu.)
+fn ax_interval(ax1: f64, ax2: f64, _n1: f64, _n2: f64, _t1: f64, _t2: f64, _ncrit: f64) -> f64 {
+    0.5 * (ax1 + ax2)
+}
+
 impl Problem {
     /// Geçiş oranı f ∈ [0,1]: aralık (a laminer, b türbülanslı) içinde
     fn transition_fraction(&self, a: &St, b: &St, ia: usize) -> f64 {
         let ca = closure(a, Regime::Laminar, self.nu, 1.0);
         let cbl = closure(&St { z: 0.0, ..*b }, Regime::Laminar, self.nu, 1.0);
-        let n2 = a.z + (b.xi - a.xi) * 0.5 * (ca.ax + cbl.ax);
+        let n2 = a.z + (b.xi - a.xi) * ax_interval(ca.ax, cbl.ax, a.z, self.opts.ncrit, a.th, b.th, self.opts.ncrit);
         let mut f: f64 = if n2 > a.z + 1e-12 { ((self.opts.ncrit - a.z) / (n2 - a.z)).clamp(0.0, 1.0) } else { 1.0 };
         let xf = self.xforce[ia];
         if xf < 1.0 && b.x > a.x {
@@ -326,7 +333,7 @@ impl Problem {
                         mom_shape(a, b, &ca, &cb, rb == Regime::Wake)
                     };
                     let r3 = match rb {
-                        Regime::Laminar => b.z - a.z - (b.xi - a.xi) * 0.5 * (ca.ax + cb.ax),
+                        Regime::Laminar => b.z - a.z - (b.xi - a.xi) * ax_interval(ca.ax, cb.ax, a.z, b.z, a.th, b.th, self.opts.ncrit),
                         Regime::Turbulent => lag(a, b, &ca, &cb, a.z, b.z, false),
                         Regime::Wake => lag(a, b, &ca, &cb, a.z, b.z, true),
                     };
@@ -393,6 +400,22 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
         let cold_alt = solve_viscous_from(airfoil, alpha, &alt, None);
         if matches!(&cold_alt, Ok(r) if r.converged) {
             return cold_alt;
+        }
+        // Geçiş sürekliliği: geçişi zorlayarak çöz (laminer kabarcık yok,
+        // kolay), bu çözümden serbest geçişe dön; geçiş Newton'da kayar.
+        for xf in [0.3, 0.1, 0.6] {
+            let forced = ViscousOptions { xtr_upper: opts.xtr_upper.min(xf), xtr_lower: opts.xtr_lower.min(xf), ..opts.clone() };
+            let Ok(rf) = solve_viscous_from(airfoil, alpha, &forced, None) else { continue };
+            if !rf.converged {
+                continue;
+            }
+            for o in [opts, &alt] {
+                if let Ok(r) = solve_viscous_from(airfoil, alpha, o, Some(&rf.state)) {
+                    if r.converged {
+                        return Ok(r);
+                    }
+                }
+            }
         }
         // Sürekli başlatma: kolay bir açıdan hedefe ≤1° adımlarla yürü
         if warm.is_none() {
@@ -883,7 +906,7 @@ pub fn solve_viscous_from(
                     let sb_ = St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] };
                     let ca_ = closure(&sa_, Regime::Laminar, nu, 1.0);
                     let cb_ = closure(&sb_, Regime::Laminar, nu, 1.0);
-                    let n2 = zz[ip] + (xi[i] - xi[ip]) * 0.5 * (ca_.ax + cb_.ax);
+                    let n2 = zz[ip] + (xi[i] - xi[ip]) * ax_interval(ca_.ax, cb_.ax, zz[ip], zz[i], th[ip], th[i], opts.ncrit);
                     let forced = prob.xforce[i] < 1.0 && xc[i] >= prob.xforce[i];
                     if n2 >= opts.ncrit || forced || q == side.len() - 1 {
                         turb = true;
