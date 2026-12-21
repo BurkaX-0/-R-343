@@ -47,7 +47,8 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - [x] Geçiş sürekliliği yedek stratejisi: zorlanmış geçişle çöz → serbest geçişe dön. S1223 α 4/8° artık çözülüyor (α 4°: xtr XFOIL'le uyumlu, Cl %6 düşük)
 - [x] Tarama ilerlemesi (218 profil × 3 açı, Re 1e6, kalibre mod): sorunlu nokta %21.1 → %18.8 (iz) → %11.8 (geçiş sürekliliği)
 - [ ] AÇIK: S1223 α 0° yakınsamıyor, α 4° Cl −%6 (firar kenarı ayrılması bizde biraz geniş). FX 63-158 yakınsamıyor. Kalibre modda E818 yakınsamıyor (XFOIL modunda α 0/2/4° yakınsıyor)
-- [ ] AÇIK: MH121 α 2.5–3.5°: geçiş XFOIL'den geride (α 3°: 0.60 / 0.18). θ, H, ue aynı; aynı DAMPL formülü; panel sayısına duyarsız. XFOIL'in AXSET karesel ortalaması denendi, gidermedi ve NACA 4415 Re 3e5'te yakınsamayı bozdu (geri alındı). Şüphe: hücum kenarının ilk %1'indeki N büyümesi
+- [ ] AÇIK: hücum kenarı yakınında geçiş XFOIL'den geride (MH121 α 3°: 0.60/0.18; FX 63-158 α 0°: 0.41/0.12). θ, H, ue aynı; aynı DAMPL; panel sayısına duyarsız. XFOIL'in kendi döküm durumları üzerinde DAMPL'ı yay uzunluğu boyunca entegre etmek de N≈7.6 veriyor (<9) → XFOIL geçiş kontrolünde (TRCHEK2) çözülmemiş ek bir mekanizma var. AXSET karesel ortalaması denendi, gidermedi
+- [x] FX 63-158 artık yakınsıyor (geçiş sürekliliği): α 4°/8° Cl XFOIL'e −0.04/−0.03
 - [ ] Rüzgâr tüneli: Ladson TM-4074 (NACA 0012, Re 6e6, sargı kum şeridi) Cd −%3…−30, Cl +0.004…+0.14 (α↑); kaba şerit pürüzlülüğü modellenmiyor → temiz veri gerekli (E387 TM-4062)
 - [x] Viskoz analiz arayüzde: Re/Ncrit/zorlanmış geçiş/model, Re hesaplayıcı (kiriş-hız-irtifa), Cp viskoz+viskoz olmayan, sınır tabakası grafikleri (Cf, H, θ, δ*, ue), polar (Cl–α, Cl–Cd, Cm–α, Cl/Cd–α), çoklu polar, CSV
 - [x] Sağlamlık: 4 profil × 17 açı (−4…12°) varsayılan geometride hepsi yakınsıyor (test)
