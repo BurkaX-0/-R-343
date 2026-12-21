@@ -43,14 +43,19 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - [x] Yedek strateji: laminer ayrılmada ters modlu ilk yürütme (Hk hedefi XFOIL MRCHUE gibi; ue bilinmeyen), yarılamalı adım, Newton'da δ* ve ue ayrı sınırları. Yalnızca varsayılan yol başarısızsa devreye girer (doğrulanmış durumlar değişmez)
 - [x] Sahte çözüm denetimi: iz başında testere dişi ue → yakınsamış sayılmaz. MH121 α 0–4°: Cl XFOIL'e ≤0.03, Cd %1 (α≤2°)
 - [x] Tarama (sahte çözüm denetimiyle): 218 profilin 68'inde en az bir sorunlu açı; 654 noktanın %21'i ya yakınsamıyor ya da sahte dal olarak reddediliyor. Önceki "58 profil" sayısı sahte çözümleri doğru saydığı için iyimserdi
-- [ ] AÇIK (öncelikli, sıradaki iş): iz ue'si panel ortası değerlerinin ortalaması → dama tahtası modu serbest; iz düğümlerinde doğrusal kaynaklı hız hesabı gerekli (sahte dalların kök nedeni)
-- [ ] AÇIK: S1223 (m=%8.7) hiçbir Re'de yakınsamıyor; FX 63-158 de. Geçiş hızla öne kayarken (MH121 α 2.5–3.5°) xtr XFOIL'den geride
+- [x] İz düğümlerinde doğrusal kaynaklı hız (yarım panel, XFOIL PSWLIN fikri; formül sayısal integralle 1e-6 doğrulandı). Firar kenarına en yakın iz düğümü ortalamada kaldı (profil γ'sı iz panellerini sabit şiddetli görür). Doğrulama sonuçları değişmedi
+- [x] Geçiş sürekliliği yedek stratejisi: zorlanmış geçişle çöz → serbest geçişe dön. S1223 α 4/8° artık çözülüyor (α 4°: xtr XFOIL'le uyumlu, Cl %6 düşük)
+- [x] Tarama ilerlemesi (218 profil × 3 açı, Re 1e6, kalibre mod): sorunlu nokta %21.1 → %18.8 (iz) → %11.8 (geçiş sürekliliği)
+- [ ] AÇIK: S1223 α 0° yakınsamıyor, α 4° Cl −%6 (firar kenarı ayrılması bizde biraz geniş). FX 63-158 yakınsamıyor. Kalibre modda E818 yakınsamıyor (XFOIL modunda α 0/2/4° yakınsıyor)
+- [ ] AÇIK: MH121 α 2.5–3.5°: geçiş XFOIL'den geride (α 3°: 0.60 / 0.18). θ, H, ue aynı; aynı DAMPL formülü; panel sayısına duyarsız. XFOIL'in AXSET karesel ortalaması denendi, gidermedi ve NACA 4415 Re 3e5'te yakınsamayı bozdu (geri alındı). Şüphe: hücum kenarının ilk %1'indeki N büyümesi
 - [ ] Rüzgâr tüneli: Ladson TM-4074 (NACA 0012, Re 6e6, sargı kum şeridi) Cd −%3…−30, Cl +0.004…+0.14 (α↑); kaba şerit pürüzlülüğü modellenmiyor → temiz veri gerekli (E387 TM-4062)
 - [x] Viskoz analiz arayüzde: Re/Ncrit/zorlanmış geçiş/model, Re hesaplayıcı (kiriş-hız-irtifa), Cp viskoz+viskoz olmayan, sınır tabakası grafikleri (Cf, H, θ, δ*, ue), polar (Cl–α, Cl–Cd, Cm–α, Cl/Cd–α), çoklu polar, CSV
 - [x] Sağlamlık: 4 profil × 17 açı (−4…12°) varsayılan geometride hepsi yakınsıyor (test)
 - [x] Profil kütüphanesi gömülü: UIUC veritabanının 2174 profili (airfoiltools ile aynı küme), 655 KB; ad/başlık araması, kalınlık filtresi. Tümü ayrıştırılıp panel çözümüyle denetlendi (lift eğimi ince profil kuramına %12 içinde; sapanlar gerçek aşırı kamburlu profiller)
 - [x] Ayrıştırıcı düzeltmesi: 4 sayılı parametre satırı koordinat sanılıyordu (TASOPT dosyaları çöküyordu); NaN girdi reddi
-- İçe aktarma (Selig/Lednicer, UIUC), NACA 4/5 üretici, profil düzenleme (kamber, kalınlık, flap, yeniden panelleme)
+- [x] Profil düzenleme: kalınlık/kamber ölçekleme (XFOIL TFAC gibi; 0012×1.5 = 0018, fark <2e-4), firar kenarı flapı (XFOIL GDES FLAP ile viskoz olmayan Cl: 5° 0.3716/0.3715, 10° 0.7413/0.7413), arayüzde hedef %'ler
+- [x] Polar özeti: Cl_max/α, stall aralıkta mı (uyarı), Cd_min, (Cl/Cd)_max, dCl/dα, α₀, Cm₀ (NACA 0012 Re 1e6: eğim 0.107/°, α₀=0); çoklu Re ile tek seferde polar (";" ile)
+- [ ] Mach (sıkıştırılabilirlik): XFOIL gibi Kármán–Tsien + sınır tabakasında sıkıştırılabilir kapanışlar birlikte yapılacak (yarım uygulanmayacak)
 - İnviskid panel yöntemi (lineer vorteks), viskoz sınır tabakası + eᴺ geçiş, viskoz-inviskid etkileşim
 - Polar üretimi (α, Re, Mach, Ncrit taraması), Cp ve sınır tabakası grafikleri
 - XFLR5 sorunlarına çözüm: yakınsamama tespiti ve otomatik kurtarma, stall bölgesi uyarıları
