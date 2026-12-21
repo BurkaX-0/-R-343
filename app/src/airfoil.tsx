@@ -91,6 +91,8 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
   const [speed, setSpeed] = useState(15);
   const [altitude, setAltitude] = useState(0);
   const [reCalc, setReCalc] = useState<number | null>(null);
+  const [machCalc, setMachCalc] = useState<number | null>(null);
+  const [machText, setMachText] = useState("0");
   // ---- polar ----
   const [aFrom, setAFrom] = useState(-4);
   const [aTo, setATo] = useState(12);
@@ -160,7 +162,9 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     return () => clearTimeout(timer);
   }, [source, libQuery, libTMin, libTMax]);
 
-  const viscArgs = () => ({ x: foil!.x, y: foil!.y, re, ncrit, xtrUpper: xtrU, xtrLower: xtrL, xfoilMode });
+  const mach = parseNum(machText);
+  const machValid = Number.isFinite(mach) && mach >= 0 && mach <= 0.8;
+  const viscArgs = () => ({ x: foil!.x, y: foil!.y, re, ncrit, xtrUpper: xtrU, xtrLower: xtrL, xfoilMode, mach: machValid ? mach : 0 });
 
   // Tek nokta analizi (girdiler değişince, kısa gecikmeyle)
   useEffect(() => {
@@ -168,7 +172,8 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     const id = ++reqId.current;
     const timer = setTimeout(() => {
       if (mode === "inviscid") {
-        call<InviscidResult[]>("inviscid", { x: foil.x, y: foil.y, alphas: [alpha] })
+        if (!machValid) return;
+        call<InviscidResult[]>("inviscid", { x: foil.x, y: foil.y, alphas: [alpha], mach })
           .then((r) => id === reqId.current && (setInv(r[0]), setVisc(null), setError(null)))
           .catch((e) => setError(String(e.message ?? e)));
       } else {
@@ -181,14 +186,14 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [foil, alpha, mode, reText, ncrit, xtrU, xtrL, xfoilMode]);
+  }, [foil, alpha, mode, reText, ncrit, xtrU, xtrL, xfoilMode, machText]);
 
   // Re hesaplayıcı
   useEffect(() => {
     if (!showReCalc) return;
-    call<{ kinematicViscosity: number }>("atmosphere", { altitudeM: altitude })
-      .then((a) => setReCalc((speed * chord) / a.kinematicViscosity))
-      .catch(() => setReCalc(null));
+    call<{ kinematicViscosity: number; speedOfSound: number }>("atmosphere", { altitudeM: altitude })
+      .then((a) => (setReCalc((speed * chord) / a.kinematicViscosity), setMachCalc(speed / a.speedOfSound)))
+      .catch(() => (setReCalc(null), setMachCalc(null)));
   }, [showReCalc, chord, speed, altitude]);
 
   const le = useMemo(() => (foil ? foil.x.indexOf(Math.min(...foil.x)) : 0), [foil]);
@@ -215,7 +220,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     download(await call<string>("export_dat", { name: foil.name, x: foil.x, y: foil.y }), `${safe(foil.name)}.dat`);
   };
 
-  const conditions = (r: number = re) => `Re = ${fmtRe(r)}, Ncrit = ${ncrit}${xfoilMode ? ", XFOIL" : ""}`;
+  const conditions = (r: number = re) => `Re = ${fmtRe(r)}${machValid && mach > 0 ? `, M = ${num(mach, 2)}` : ""}, Ncrit = ${ncrit}${xfoilMode ? ", XFOIL" : ""}`;
 
   const runPolar = async () => {
     if (!foil || !reValid || aStep <= 0 || aTo < aFrom) return;
@@ -261,6 +266,10 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     cpSeries.push({ x: foil.x, y: visc.cpInviscid, color: "var(--ink-2)", width: 1, dash: "2 3", label: t.inviscidShort });
     cpSeries.push({ x: foil.x.slice(0, le + 1), y: visc.cp.slice(0, le + 1), label: t.upper });
     cpSeries.push({ x: foil.x.slice(le), y: visc.cp.slice(le), dash: "5 3", label: t.lower });
+  }
+  const cpCrit = (mode === "viscous" ? visc?.cpCritical : inv?.cpCritical) ?? null;
+  if (foil && cpCrit != null && cpSeries.length > 0) {
+    cpSeries.push({ x: [0, 1], y: [cpCrit, cpCrit], color: "var(--test)", width: 1, dash: "6 3", label: "Cp*" });
   }
   const blSeries: Series[] = [];
   if (visc) {
@@ -444,6 +453,11 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
             <span>{t.alpha}</span>
             <input type="number" step={0.5} value={alpha} onInput={(e) => setAlpha(Number(e.currentTarget.value))} />
           </label>
+          <label class="field">
+            <span>{t.machNumber}</span>
+            <input inputMode="decimal" value={machText} class={machValid ? "" : "invalid"} onInput={(e) => setMachText(e.currentTarget.value)} />
+            <small class="hint">{machValid ? (mach > 0 ? t.machNote : t.incompressible) : t.machRange}</small>
+          </label>
           {mode === "viscous" && (
             <>
               <label class="field">
@@ -469,9 +483,17 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
                     <input type="number" step={100} value={altitude} onInput={(e) => setAltitude(Number(e.currentTarget.value))} />
                   </label>
                   <p class="note">
-                    Re = {reCalc ? fmtRe(reCalc) : "—"} ({t.isaNote})
+                    Re = {reCalc ? fmtRe(reCalc) : "—"}, M = {machCalc != null ? num(machCalc, 3) : "—"} ({t.isaNote})
                   </p>
-                  <button class="plain" disabled={!reCalc} onClick={() => reCalc && setReText(String(Math.round(reCalc)))}>
+                  <button
+                    class="plain"
+                    disabled={!reCalc}
+                    onClick={() => {
+                      if (!reCalc) return;
+                      setReText(String(Math.round(reCalc)));
+                      if (machCalc != null) setMachText(machCalc < 0.1 ? "0" : machCalc.toFixed(3));
+                    }}
+                  >
                     {t.useThisRe}
                   </button>
                 </div>
@@ -586,9 +608,10 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
         {view === "point" && foil && (
           <>
             <Plot title={`${foil.name}: ${t.geometry.toLowerCase()}`} height={200} equalAspect xLabel="x/c" yLabel="y/c" series={geomSeries} />
+            {(visc?.supersonic || inv?.supersonic) && <p class="error">{t.supersonicWarning}</p>}
             {cpSeries.length > 0 && (
               <Plot
-                title={`${foil.name}: Cp, α = ${num(alpha, 2)}°, ${mode === "viscous" ? conditions() : t.inviscidShort}`}
+                title={`${foil.name}: Cp, α = ${num(alpha, 2)}°, ${mode === "viscous" ? conditions() : t.inviscidShort + (mach > 0 ? `, M = ${num(mach, 2)}` : "")}`}
                 height={320}
                 invertY
                 xLabel="x/c"

@@ -55,7 +55,7 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - [x] Ayrıştırıcı düzeltmesi: 4 sayılı parametre satırı koordinat sanılıyordu (TASOPT dosyaları çöküyordu); NaN girdi reddi
 - [x] Profil düzenleme: kalınlık/kamber ölçekleme (XFOIL TFAC gibi; 0012×1.5 = 0018, fark <2e-4), firar kenarı flapı (XFOIL GDES FLAP ile viskoz olmayan Cl: 5° 0.3716/0.3715, 10° 0.7413/0.7413), arayüzde hedef %'ler
 - [x] Polar özeti: Cl_max/α, stall aralıkta mı (uyarı), Cd_min, (Cl/Cd)_max, dCl/dα, α₀, Cm₀ (NACA 0012 Re 1e6: eğim 0.107/°, α₀=0); çoklu Re ile tek seferde polar (";" ile)
-- [ ] Mach (sıkıştırılabilirlik): XFOIL gibi Kármán–Tsien + sınır tabakasında sıkıştırılabilir kapanışlar birlikte yapılacak (yarım uygulanmayacak)
+- [x] Mach (sıkıştırılabilirlik), XFOIL ile aynı model: Kármán–Tsien Cp/kuvvet (viskoz olmayan: M 0.3–0.6'da XFOIL'e ΔCl, ΔCm ≤ 0.0001); sınır tabakasında KT kenar hızı, yerel M², yoğunluk, viskozite, Hk(M), Whitfield H*, Coles Cf/Fc, H**, momentumda (H+2−M²). Viskoz NACA 2412 Re 1e6, M 0.3/0.5, α 0–6°: Cd %1.4, xtr 0.007, Cl 0.01 içinde (test). Cp* çizgisi ve sesüstü uyarısı; Re hesaplayıcısı Mach'ı da verir. Sınır: M ≤ 0.8, şok modellenmez
 - İnviskid panel yöntemi (lineer vorteks), viskoz sınır tabakası + eᴺ geçiş, viskoz-inviskid etkileşim
 - Polar üretimi (α, Re, Mach, Ncrit taraması), Cp ve sınır tabakası grafikleri
 - XFLR5 sorunlarına çözüm: yakınsamama tespiti ve otomatik kurtarma, stall bölgesi uyarıları

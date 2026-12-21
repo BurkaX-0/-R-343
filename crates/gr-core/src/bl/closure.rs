@@ -56,6 +56,16 @@ pub fn di_lam(hk: f64, rt: f64) -> f64 {
     }
 }
 
+/// Türbülanslı H*, sıkıştırılabilir (Whitfield düzeltmesi; M=0'da hs_turb)
+pub fn hs_turb_m(hk: f64, rt: f64, msq: f64) -> f64 {
+    (hs_turb(hk, rt) + 0.028 * msq) / (1.0 + 0.014 * msq)
+}
+
+/// Yoğunluk şekil parametresi H** (sıkıştırılabilir; M=0'da 0)
+pub fn hc(hk: f64, msq: f64) -> f64 {
+    msq * (0.064 / (hk - 0.8) + 0.251)
+}
+
 /// Türbülanslı H*(Hk, Re_θ)
 pub fn hs_turb(hk: f64, rt: f64) -> f64 {
     const HSMIN: f64 = 1.5;
@@ -80,11 +90,17 @@ pub fn cf_turb(hk: f64, rt: f64) -> f64 {
 
 /// `cffac`: kalibrasyon çarpanı (XFOIL'deki CFFAC; 1.0 = XFOIL uyumlu)
 pub fn cf_turb_f(hk: f64, rt: f64, cffac: f64) -> f64 {
-    let grt = rt.ln().max(3.0);
+    cf_turb_m(hk, rt, 0.0, cffac)
+}
+
+/// Sıkıştırılabilir türbülanslı Cf: Fc = √(1+0.2M²) ile (Coles bağıntısı)
+pub fn cf_turb_m(hk: f64, rt: f64, msq: f64, cffac: f64) -> f64 {
+    let fc = (1.0 + 0.2 * msq).sqrt();
+    let grt = (rt / fc).ln().max(3.0);
     let gex = -1.74 - 0.31 * hk;
     let arg = (-1.33 * hk).max(-20.0);
     let thk = (4.0 - hk / 0.875).tanh();
-    cffac * 0.3 * arg.exp() * (grt / std::f64::consts::LN_10).powf(gex) + 1.1e-4 * (thk - 1.0)
+    (cffac * 0.3 * arg.exp() * (grt / std::f64::consts::LN_10).powf(gex) + 1.1e-4 * (thk - 1.0)) / fc
 }
 
 /// Normalize duvar kayma hızı Us
@@ -103,8 +119,13 @@ pub fn cq(hs: f64, hk: f64, h: f64, rt: f64, wake: bool) -> f64 {
 /// Türbülanslı 2CD/H*: duvar + dış tabaka + laminer gerilme katkısı.
 /// `s` = √Cτ.
 pub fn di_turb(hk: f64, rt: f64, hs: f64, h: f64, s: f64, cffac: f64) -> f64 {
+    di_turb_m(hk, rt, hs, h, s, cffac, 0.0)
+}
+
+/// `di_turb`, sıkıştırılabilir Cf ile
+pub fn di_turb_m(hk: f64, rt: f64, hs: f64, h: f64, s: f64, cffac: f64, msq: f64) -> f64 {
     let u = us(hs, hk, h).min(0.98);
-    let cf = cf_turb_f(hk, rt, cffac);
+    let cf = cf_turb_m(hk, rt, msq, cffac);
     // duvar katkısı, düşük Hk'de yumuşatılmış
     let hmin = 1.0 + 2.1 / rt.ln();
     let dfac = 0.5 + 0.5 * ((hk - 1.0) / (hmin - 1.0)).tanh();

@@ -128,6 +128,19 @@ struct InviscidArgs {
     x: Vec<f64>,
     y: Vec<f64>,
     alphas: Vec<f64>,
+    #[serde(default)]
+    mach: f64,
+}
+
+/// Kármán–Tsien geçerlilik aralığı (ses altı); daha yükseği reddedilir.
+const MAX_MACH: f64 = 0.8;
+
+fn check_mach(m: f64) -> Result<f64, String> {
+    if m.is_finite() && (0.0..=MAX_MACH).contains(&m) {
+        Ok(m)
+    } else {
+        Err(format!("Mach number out of range (0–{MAX_MACH}): {m}"))
+    }
 }
 
 #[derive(Deserialize)]
@@ -164,6 +177,8 @@ struct ViscArgs {
     alpha: f64,
     #[serde(default)]
     alphas: Vec<f64>,
+    #[serde(default)]
+    mach: f64,
 }
 
 fn default_ncrit() -> f64 {
@@ -183,6 +198,7 @@ impl ViscArgs {
         o.xtr_upper = self.xtr_upper.clamp(0.0, 1.0);
         o.xtr_lower = self.xtr_lower.clamp(0.0, 1.0);
         o.cffac = if self.xfoil_mode { CFFAC_XFOIL } else { CFFAC_CALIBRATED };
+        o.mach = check_mach(self.mach)?;
         Ok(o)
     }
     fn foil(&self) -> Result<Airfoil, String> {
@@ -320,14 +336,18 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             if a.x.len() > MAX_PANELS + 1 {
                 return Err("too many points".into());
             }
+            let mach = check_mach(a.mach)?;
             let foil = Airfoil::new("", a.x, a.y).map_err(|e| e.to_string())?;
             let solver = PanelSolver::new(&foil).map_err(|_| "singular panel system (check geometry)".to_string())?;
+            let cpc = gr_core::airfoil::compressible::Kt::new(mach).cp_critical();
             let out: Vec<Value> = a
                 .alphas
                 .iter()
                 .map(|&al| {
-                    let r = solver.solve(al);
-                    json!({ "alpha": al, "cl": r.cl, "cm": r.cm, "cp": r.cp })
+                    let r = solver.solve_mach(al, mach);
+                    let cpmin = r.cp.iter().cloned().fold(f64::INFINITY, f64::min);
+                    let crit = if cpc.is_finite() { json!(cpc) } else { Value::Null };
+                    json!({ "alpha": al, "cl": r.cl, "cm": r.cm, "cp": r.cp, "cpCritical": crit, "supersonic": cpmin < cpc })
                 })
                 .collect();
             Ok(json!(out))
@@ -337,8 +357,12 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             let foil = a.foil()?;
             let o = a.opts()?;
             let r = solve_viscous_robust(&foil, a.alpha, &o).map_err(|e| format!("{e:?}"))?;
-            let inv = PanelSolver::new(&foil).map_err(|_| "singular panel system".to_string())?.solve(a.alpha);
+            let inv = PanelSolver::new(&foil).map_err(|_| "singular panel system".to_string())?.solve_mach(a.alpha, o.mach);
             let mut v = point_json(&r);
+            let cpc = gr_core::airfoil::compressible::Kt::new(o.mach).cp_critical();
+            let cpmin = r.cp.iter().cloned().fold(f64::INFINITY, f64::min);
+            v["cpCritical"] = if cpc.is_finite() { json!(cpc) } else { Value::Null };
+            v["supersonic"] = json!(cpmin < cpc);
             v["cp"] = json!(r.cp);
             v["cpInviscid"] = json!(inv.cp);
             v["upper"] = surf_json(&r.upper);
@@ -453,5 +477,21 @@ mod tests {
         let e = dispatch("edit_airfoil", json!({"name": "n", "x": f["x"], "y": f["y"], "flapDeg": 10.0})).unwrap();
         let m = e["maxCamber"].as_f64().unwrap();
         assert!(m > 0.02 && m < 0.06, "kamber {m}");
+    }
+
+    #[test]
+    fn mach_inputs() {
+        let f = dispatch("naca", json!({"designation": "2412", "panels": 160})).unwrap();
+        let r0 = dispatch("inviscid", json!({"x": f["x"], "y": f["y"], "alphas": [2.0]})).unwrap();
+        let r5 = dispatch("inviscid", json!({"x": f["x"], "y": f["y"], "alphas": [2.0], "mach": 0.5})).unwrap();
+        let k = r5[0]["cl"].as_f64().unwrap() / r0[0]["cl"].as_f64().unwrap();
+        assert!(k > 1.15 && k < 1.25, "KT oranı {k}");
+        assert!(!r5[0]["supersonic"].as_bool().unwrap());
+        // M=0.75, α=6: emme tepesi sesüstü
+        let rs = dispatch("inviscid", json!({"x": f["x"], "y": f["y"], "alphas": [6.0], "mach": 0.75})).unwrap();
+        assert!(rs[0]["supersonic"].as_bool().unwrap());
+        assert!(dispatch("inviscid", json!({"x": f["x"], "y": f["y"], "alphas": [0.0], "mach": 0.95})).is_err());
+        let v = dispatch("viscous", json!({"x": f["x"], "y": f["y"], "re": 1e6, "alpha": 2.0, "mach": 0.3, "xfoilMode": true})).unwrap();
+        assert!(v["converged"].as_bool().unwrap());
     }
 }

@@ -122,3 +122,21 @@ fn full_pipeline_matches_xfoil() {
         }
     }
 }
+
+/// Kármán–Tsien (XFOIL 6.99 OPER MACH, aynı 160 düğüm): NACA 2412.
+#[test]
+fn karman_tsien_matches_xfoil() {
+    let f = gr_core::airfoil::io::parse_dat(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/n2412.dat")).unwrap()).unwrap();
+    let ps = gr_core::airfoil::panel::PanelSolver::new(&f).unwrap();
+    // (M, α, Cl, Cm)
+    let refs = [
+        (0.3, 0.0, 0.2709, -0.0587), (0.3, 4.0, 0.7858, -0.0644),
+        (0.5, 0.0, 0.3066, -0.0654), (0.5, 4.0, 0.8990, -0.0703),
+        (0.6, 2.0, 0.6682, -0.0743), (0.6, 4.0, 1.0097, -0.0752),
+    ];
+    for (m, a, cl, cm) in refs {
+        let s = ps.solve_mach(a, m);
+        assert!((s.cl - cl).abs() < 3e-4, "M={m} α={a}: Cl {} / {cl}", s.cl);
+        assert!((s.cm - cm).abs() < 3e-4, "M={m} α={a}: Cm {} / {cm}", s.cm);
+    }
+}

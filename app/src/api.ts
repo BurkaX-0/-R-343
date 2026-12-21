@@ -38,6 +38,10 @@ export interface InviscidResult {
   cl: number;
   cm: number;
   cp: number[];
+  /** Kritik basınç katsayısı (Mach > 0) */
+  cpCritical?: number | null;
+  /** Yerel akış sesüstü (Cp < Cp*) */
+  supersonic?: boolean;
 }
 
 export interface SurfaceData {
@@ -63,6 +67,8 @@ export interface PolarPoint {
 }
 
 export interface ViscousResult extends PolarPoint {
+  cpCritical?: number | null;
+  supersonic?: boolean;
   cp: number[];
   cpInviscid: number[];
   upper: SurfaceData;

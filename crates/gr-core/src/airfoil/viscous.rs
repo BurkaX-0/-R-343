@@ -29,11 +29,14 @@ pub struct ViscousOptions {
     /// laminer ayrılmalı yüzey ilk tahminde ters modda yürütülür ve Newton
     /// adımında δ* ile ue ayrıca sınırlanır (XFOIL UPDATE gibi).
     pub alt_strategy: bool,
+    /// Serbest akım Mach sayısı (0 = sıkıştırılamaz). Kármán–Tsien + sıkıştırılabilir
+    /// sınır tabakası kapanışları (XFOIL ile aynı model).
+    pub mach: f64,
 }
 
 impl ViscousOptions {
     pub fn new(re: f64) -> Self {
-        ViscousOptions { re, ncrit: 9.0, xtr_upper: 1.0, xtr_lower: 1.0, cffac: CFFAC_CALIBRATED, max_iter: 80, alt_strategy: false }
+        ViscousOptions { re, ncrit: 9.0, xtr_upper: 1.0, xtr_lower: 1.0, cffac: CFFAC_CALIBRATED, max_iter: 80, alt_strategy: false, mach: 0.0 }
     }
 }
 
@@ -119,15 +122,54 @@ struct Closure {
     us: f64,
     uq: f64,
     ax: f64,
+    /// sıkıştırılabilir kenar hızı, yerel M², yoğunluk oranı, H**
+    u: f64,
+    msq: f64,
+    rho: f64,
+    hc: f64,
 }
 
-fn closure(s: &St, reg: Regime, nu: f64, cffac: f64) -> Closure {
+/// Akış bağlamı: Reynolds ve sıkıştırılabilirlik (XFOIL BLPRV/BLKIN ile aynı).
+/// Sutherland oranı XFOIL'de fiilen 0 (HVRAT atanmaz): μ ∝ T^½·(ρ-ölçek).
+#[derive(Clone, Copy)]
+struct Flow {
+    /// 1/Re (sıkıştırılamaz kullanım: Thwaites başlangıcı vb.)
+    nu: f64,
+    kt: crate::airfoil::compressible::Kt,
+    hstinv: f64,
+    rstbl: f64,
+    reybl: f64,
+}
+
+const GM1: f64 = 0.4;
+
+impl Flow {
+    fn new(re: f64, mach: f64) -> Self {
+        let kt = crate::airfoil::compressible::Kt::new(mach);
+        let m = kt.mach;
+        let hstinv = GM1 * m * m / (1.0 + 0.5 * GM1 * m * m);
+        let rstbl = (1.0 + 0.5 * GM1 * m * m).powf(1.0 / GM1);
+        let herat = 1.0 - 0.5 * hstinv;
+        Flow { nu: 1.0 / re, kt, hstinv, rstbl, reybl: re * herat.sqrt() }
+    }
+}
+
+fn closure(s: &St, reg: Regime, fl: &Flow, cffac: f64) -> Closure {
     let ue = s.ue.abs().max(1e-6);
     let th = s.th.max(1e-12);
     let dstar = s.m / ue;
     let h = dstar / th;
-    let hk = if reg == Regime::Wake { h.max(1.00005) } else { h.max(1.05) };
-    let rt = (ue * th / nu).max(1.0);
+    // Sıkıştırılabilir kenar hızı, yerel Mach², yoğunluk ve viskozite
+    let u = fl.kt.speed(ue).max(1e-6);
+    let u2h = u * u * fl.hstinv;
+    let msq = u2h / (GM1 * (1.0 - 0.5 * u2h));
+    let herat = 1.0 - 0.5 * u2h;
+    let rho = fl.rstbl * (1.0 + 0.5 * GM1 * msq).powf(-1.0 / GM1);
+    let visc = herat.sqrt() / fl.reybl;
+    let hk0 = (h - 0.29 * msq) / (1.0 + 0.113 * msq);
+    let hk = if reg == Regime::Wake { hk0.max(1.00005) } else { hk0.max(1.05) };
+    let rt = (rho * u * th / visc).max(1.0);
+    let hcv = hc(hk, msq);
     match reg {
         Regime::Laminar => {
             let hs = hs_lam(hk);
@@ -143,24 +185,28 @@ fn closure(s: &St, reg: Regime, nu: f64, cffac: f64) -> Closure {
                 us: 0.0,
                 uq: 0.0,
                 ax: dn_dx(hk, th, rt),
+                u,
+                msq,
+                rho,
+                hc: hcv,
             }
         }
         Regime::Turbulent | Regime::Wake => {
             let wake = reg == Regime::Wake;
-            let hs = hs_turb(hk, rt);
+            let hs = hs_turb_m(hk, rt, msq);
             let us = us(hs, hk, h).min(if wake { 0.99995 } else { 0.98 });
             let sq = s.z.max(1e-7);
             let (cf, di) = if wake {
                 let d = sq * sq * (0.995 - us) * 2.0 / hs + 0.15 * (0.995 - us).powi(2) / rt * 2.0 / hs;
                 (0.0, 2.0 * d)
             } else {
-                (cf_turb_f(hk, rt, cffac), di_turb(hk, rt, hs, h, sq, cffac))
+                (cf_turb_m(hk, rt, msq, cffac), di_turb_m(hk, rt, hs, h, sq, cffac, msq))
             };
             let ald = if wake { DLCON } else { 1.0 };
             let hkc = if wake { hk - 1.0 } else { (hk - 1.0 - 18.0 / rt).max(0.01) };
             let hr = hkc / (GACON * ald * hk);
             let uq = (0.5 * cf - hr * hr) / (GBCON * dstar.max(1e-12));
-            Closure { h, hk, rt, cf, hs, di, cq: cq(hs, hk, h, rt, wake), de: delta(th, hk, dstar), us, uq, ax: 0.0 }
+            Closure { h, hk, rt, cf, hs, di, cq: cq(hs, hk, h, rt, wake), de: delta(th, hk, dstar), us, uq, ax: 0.0, u, msq, rho, hc: hcv }
         }
     }
 }
@@ -178,13 +224,17 @@ fn upw(ca: &Closure, cb: &Closure, wake: bool) -> f64 {
 /// `w`: b istasyonunun ağırlığı (0.5 yamuk, 1 geri Euler)
 fn mom_shape_w(a: &St, b: &St, ca: &Closure, cb: &Closure, w: f64) -> (f64, f64) {
     let dx = b.xi - a.xi;
-    let ul = (b.ue.abs().max(1e-6) / a.ue.abs().max(1e-6)).ln();
+    // sıkıştırılabilir kenar hızı oranı (M=0'da ue oranı)
+    let ul = (cb.u / ca.u).ln();
     let av = |p: f64, q: f64| (1.0 - w) * p + w * q;
     let ha = av(ca.h, cb.h);
+    let ma = av(ca.msq, cb.msq);
+    let hca = av(ca.hc, cb.hc);
+    let hsa = av(ca.hs, cb.hs);
     let cfx = av(ca.cf / a.th, cb.cf / b.th);
     let dix = av(ca.di / a.th, cb.di / b.th);
-    let r1 = (b.th / a.th).ln() + (ha + 2.0) * ul - dx * 0.5 * cfx;
-    let r2 = (cb.hs / ca.hs).ln() + (1.0 - ha) * ul - dx * (dix - 0.5 * cfx);
+    let r1 = (b.th / a.th).ln() + (ha + 2.0 - ma) * ul - dx * 0.5 * cfx;
+    let r2 = (cb.hs / ca.hs).ln() + (2.0 * hca / hsa + 1.0 - ha) * ul - dx * (dix - 0.5 * cfx);
     (r1, r2)
 }
 
@@ -195,7 +245,7 @@ fn mom_shape(a: &St, b: &St, ca: &Closure, cb: &Closure, wake: bool) -> (f64, f6
 /// Gecikme denklemi (türbülanslı/iz), √Cτ için
 fn lag(a: &St, b: &St, ca: &Closure, cb: &Closure, sa: f64, sb: f64, wake: bool) -> f64 {
     let dx = b.xi - a.xi;
-    let ul = (b.ue.abs().max(1e-6) / a.ue.abs().max(1e-6)).ln();
+    let ul = (cb.u / ca.u).ln();
     let ald = if wake { DLCON } else { 1.0 };
     let w = upw(ca, cb, wake);
     let de = 0.5 * (ca.de + cb.de);
@@ -240,7 +290,7 @@ enum Block {
 }
 
 struct Problem {
-    nu: f64,
+    flow: Flow,
     opts: ViscousOptions,
     /// düğüm sayısı (profil n+1 + iz nw)
     nn: usize,
@@ -265,8 +315,8 @@ fn ax_interval(ax1: f64, ax2: f64, _n1: f64, _n2: f64, _t1: f64, _t2: f64, _ncri
 impl Problem {
     /// Geçiş oranı f ∈ [0,1]: aralık (a laminer, b türbülanslı) içinde
     fn transition_fraction(&self, a: &St, b: &St, ia: usize) -> f64 {
-        let ca = closure(a, Regime::Laminar, self.nu, 1.0);
-        let cbl = closure(&St { z: 0.0, ..*b }, Regime::Laminar, self.nu, 1.0);
+        let ca = closure(a, Regime::Laminar, &self.flow, 1.0);
+        let cbl = closure(&St { z: 0.0, ..*b }, Regime::Laminar, &self.flow, 1.0);
         let n2 = a.z + (b.xi - a.xi) * ax_interval(ca.ax, cbl.ax, a.z, self.opts.ncrit, a.th, b.th, self.opts.ncrit);
         let mut f: f64 = if n2 > a.z + 1e-12 { ((self.opts.ncrit - a.z) / (n2 - a.z)).clamp(0.0, 1.0) } else { 1.0 };
         let xf = self.xforce[ia];
@@ -280,13 +330,13 @@ impl Problem {
     }
 
     fn residual(&self, blk: Block, s: &[St]) -> [f64; 3] {
-        let nu = self.nu;
+        let nu = &self.flow;
         let cf = self.opts.cffac;
         match blk {
             Block::Stag(i) => {
                 let a = &s[i];
                 let c = closure(a, Regime::Laminar, nu, cf);
-                let t0 = (0.075 * nu * a.xi.max(1e-12) / a.ue.abs().max(1e-9)).sqrt();
+                let t0 = (0.075 * nu.nu * a.xi.max(1e-12) / a.ue.abs().max(1e-9)).sqrt();
                 [(a.th / t0).ln(), c.h - 2.216, a.z]
             }
             Block::Tie(i, j) => {
@@ -536,6 +586,7 @@ pub fn solve_viscous_from(
     let a = alpha_deg.to_radians();
     let (ca, sa) = (a.cos(), a.sin());
     let nu = 1.0 / opts.re;
+    let flow = Flow::new(opts.re, opts.mach);
 
     // Viskoz olmayan γ (akım fonksiyonu formülasyonu)
     let g_inv: Vec<f64> = {
@@ -820,7 +871,7 @@ pub fn solve_viscous_from(
     }
 
     let mut prob = Problem {
-        nu,
+        flow,
         opts: *opts,
         nn,
         regime: regime.clone(),
@@ -904,15 +955,15 @@ pub fn solve_viscous_from(
                 if !turb {
                     let sa_ = St { th: th[ip], m: mm[ip], z: zz[ip], ue: ue[ip], xi: xi[ip], x: xc[ip] };
                     let sb_ = St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] };
-                    let ca_ = closure(&sa_, Regime::Laminar, nu, 1.0);
-                    let cb_ = closure(&sb_, Regime::Laminar, nu, 1.0);
+                    let ca_ = closure(&sa_, Regime::Laminar, &flow, 1.0);
+                    let cb_ = closure(&sb_, Regime::Laminar, &flow, 1.0);
                     let n2 = zz[ip] + (xi[i] - xi[ip]) * ax_interval(ca_.ax, cb_.ax, zz[ip], zz[i], th[ip], th[i], opts.ncrit);
                     let forced = prob.xforce[i] < 1.0 && xc[i] >= prob.xforce[i];
                     if n2 >= opts.ncrit || forced || q == side.len() - 1 {
                         turb = true;
                         if regime[i] != Regime::Turbulent {
                             // geçiş anında √Cτ başlangıcı
-                            let c = closure(&St { z: 0.01, ..sb_ }, Regime::Turbulent, nu, opts.cffac);
+                            let c = closure(&St { z: 0.01, ..sb_ }, Regime::Turbulent, &flow, opts.cffac);
                             zz[i] = (CTRCON * (-CTRCEX / (c.hk - 1.0)).exp() * c.cq).max(1e-4);
                         }
                         regime[i] = Regime::Turbulent;
@@ -1202,18 +1253,21 @@ pub fn solve_viscous_from(
     // ---- Sonuçlar ----
     let g = gamma_of(&mm, k);
     let ue = ue_of(&mm, k);
-    let cp: Vec<f64> = g.iter().map(|v| 1.0 - v * v).collect();
-    let (cl, cm) = forces(&asm.x, &asm.y, &g, a);
+    let kt = flow.kt;
+    let cp: Vec<f64> = g.iter().map(|v| kt.cp(1.0 - v * v)).collect();
+    let (cl, cm) = if opts.mach > 0.0 { crate::airfoil::compressible::forces(&asm.x, &asm.y, &g, a, &kt) } else { forces(&asm.x, &asm.y, &g, a) };
     let last = nn - 1;
     let hw = mm[last] / ue[last] / th[last];
-    let cd = 2.0 * th[last] * ue[last].abs().powf(0.5 * (hw + 5.0));
+    // Squire–Young; iz sonu hızı sıkıştırılabilir (Kármán–Tsien)
+    let cd = 2.0 * th[last] * kt.speed(ue[last].abs()).powf(0.5 * (hw + 5.0));
     // sürtünme sürüklemesi: τ_w akış yönünde
     let mut cdf = 0.0;
     for i in 0..n {
         let ci = |j: usize| {
             let s = St { th: th[j], m: mm[j], z: zz[j], ue: ue[j], xi: xi[j], x: xc[j] };
-            let c = closure(&s, regime[j], nu, opts.cffac);
-            c.cf * ue[j] * ue[j]
+            let c = closure(&s, regime[j], &flow, opts.cffac);
+            // τ_w = ½ρu²Cf (sıkıştırılabilir)
+            c.cf * c.rho * c.u * c.u
         };
         let (dxp, dyp) = (asm.x[i + 1] - asm.x[i], asm.y[i + 1] - asm.y[i]);
         // yüzey yönü: üstte akış düğüm azalan yönde
@@ -1242,7 +1296,7 @@ pub fn solve_viscous_from(
         dstar: ids.iter().map(|&i| mm[i] / ue[i].abs().max(1e-9)).collect(),
         cf: ids
             .iter()
-            .map(|&i| closure(&St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] }, regime[i], nu, opts.cffac).cf)
+            .map(|&i| closure(&St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] }, regime[i], &flow, opts.cffac).cf)
             .collect(),
         hk: ids.iter().map(|&i| mm[i] / ue[i].abs().max(1e-9) / th[i]).collect(),
     };

@@ -4,6 +4,7 @@
 //! firar kenarı (alt). Profil normalize edildiğinde hücum kenarı (0,0),
 //! firar kenarı orta noktası (1,0) olur.
 
+pub mod compressible;
 pub mod db;
 pub mod edit;
 pub mod io;

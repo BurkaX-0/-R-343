@@ -274,6 +274,22 @@ impl PanelSolver {
         Ok(PanelSolver { x: asm.x, y: asm.y, gamma0, gamma90 })
     }
 
+    /// Mach > 0: Kármán–Tsien düzeltmeli Cp, Cl, Cm (XFOIL gibi). γ sıkıştırılamaz.
+    pub fn solve_mach(&self, alpha_deg: f64, mach: f64) -> InviscidSolution {
+        let mut s = self.solve(alpha_deg);
+        if mach > 0.0 {
+            let kt = super::compressible::Kt::new(mach);
+            for c in s.cp.iter_mut() {
+                *c = kt.cp(*c);
+            }
+            let (cl, cm) = super::compressible::forces(&self.x, &self.y, &s.gamma, alpha_deg.to_radians(), &kt);
+            s.cl = cl;
+            s.cl_pressure = cl;
+            s.cm = cm;
+        }
+        s
+    }
+
     pub fn solve(&self, alpha_deg: f64) -> InviscidSolution {
         let a = alpha_deg.to_radians();
         let (ca, sa) = (a.cos(), a.sin());

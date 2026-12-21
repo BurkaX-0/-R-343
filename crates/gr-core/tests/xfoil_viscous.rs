@@ -124,3 +124,29 @@ fn e387_matches_xfoil() {
         }
     }
 }
+
+/// Sıkıştırılabilir viskoz: XFOIL 6.99 (VISC 1e6, MACH 0.3/0.5, aynı 160 düğüm),
+/// NACA 2412. Kármán–Tsien + sıkıştırılabilir sınır tabakası kapanışları.
+#[test]
+fn compressible_viscous_matches_xfoil() {
+    let foil = parse_dat(&std::fs::read_to_string(format!("{DATA}/n2412.dat")).unwrap()).unwrap();
+    // (M, α, Cl, Cd, xtr üst, xtr alt)
+    let refs: [(f64, [(f64, f64, f64, f64, f64); 4]); 2] = [
+        (0.3, [(0.0, 0.2492, 0.00595, 0.6263, 0.6395), (2.0, 0.4718, 0.00599, 0.5051, 0.9575), (4.0, 0.7533, 0.00726, 0.3738, 1.0), (6.0, 0.9465, 0.00985, 0.1708, 1.0)]),
+        (0.5, [(0.0, 0.2758, 0.00660, 0.5798, 0.5540), (2.0, 0.5214, 0.00645, 0.4711, 0.9324), (4.0, 0.8349, 0.00807, 0.3267, 1.0), (6.0, 1.0354, 0.01172, 0.1093, 1.0)]),
+    ];
+    for (m, pts) in refs {
+        let mut o = ViscousOptions::new(1e6);
+        o.cffac = 1.0;
+        o.mach = m;
+        let alphas: Vec<f64> = pts.iter().map(|p| p.0).collect();
+        for (r, x) in solve_polar(&foil, &alphas, &o).iter().zip(&pts) {
+            let r = r.as_ref().unwrap();
+            println!("M={m} α={}: Cl {:.4}/{:.4} Cd {:.5}/{:.5} xtr {:.4}/{:.4}", x.0, r.cl, x.1, r.cd, x.2, r.xtr_upper, x.3);
+            assert!(r.converged, "M={m} α={} yakınsamadı", x.0);
+            assert!((r.cl - x.1).abs() < 0.015, "M={m} α={}: Cl", x.0);
+            assert!((r.cd - x.2).abs() / x.2 < 0.025, "M={m} α={}: Cd", x.0);
+            assert!((r.xtr_upper - x.3).abs() < 0.01 && (r.xtr_lower - x.4).abs() < 0.015, "M={m} α={}: xtr", x.0);
+        }
+    }
+}
