@@ -620,6 +620,14 @@ pub fn solve_viscous_from(
         }
     }
 
+    // ---- İz DÜĞÜMLERİNDE teğet hız (w ≥ 1) ----
+    // İz kaynağı XFOIL gibi yarım panellerde doğrusal: düğümde merkezi fark
+    // dm/ds, panel ortasında panel farkı. Hız doğrudan düğümde hesaplanır;
+    // sürekli şiddette komşu yarım panellerin ln r tekillikleri birbirini
+    // götürür (ikisi de düşürülür). Ortalama almak testere dişi m'yi
+    // "görünmez" yapıyordu (sahte çözüm dalları).
+    let wn = wake_node_matrices(&asm, &gmat, &g_inv, &wx, &wy, n, nw, ns, ca, sa, &panel_ends);
+
     // Yay uzunluğu (profil)
     let mut sarc = vec![0.0; np];
     for i in 1..np {
@@ -689,14 +697,23 @@ pub fn solve_viscous_from(
             ue[i] = if i <= k { g[i] } else { -g[i] };
         }
         let mid: Vec<f64> = (0..nwp).map(|w| wc[w] + (0..ns).map(|j| wm[w * ns + j] * sig[j]).sum::<f64>()).collect();
+        if std::env::var("GR_WCHECK").is_ok() {
+            for w in 1..nw.min(8) {
+                let old = if w == nw - 1 { mid[nwp - 1] } else { 0.5 * (mid[w - 1] + mid[w]) };
+                let newv = wn.c[w] + (0..ns).map(|j| wn.s[w * ns + j] * sig[j]).sum::<f64>() + (0..nw).map(|q| wn.l[w * nw + q] * mm[np + q]).sum::<f64>();
+                eprintln!("  iz {w}: eski {old:.5} yeni {newv:.5} m={:.3e}", mm[np + w]);
+            }
+        }
         for w in 0..nw {
             // İz başlangıcı firar kenarı hızını paylaşır (iki yüzeyin ortalaması)
             ue[np + w] = if w == 0 {
                 0.5 * (ue[0] + ue[n])
-            } else if w == nw - 1 {
-                mid[nwp - 1]
+            } else if w == 1 {
+                // Firar kenarına en yakın düğüm: profil γ'sı iz panellerini sabit
+                // şiddetli görür; tutarlılık için burada panel ortası ortalaması.
+                0.5 * (mid[0] + mid[1])
             } else {
-                0.5 * (mid[w - 1] + mid[w])
+                wn.c[w] + (0..ns).map(|j| wn.s[w * ns + j] * sig[j]).sum::<f64>() + (0..nw).map(|q| wn.l[w * nw + q] * mm[np + q]).sum::<f64>()
             };
         }
         ue
@@ -935,7 +952,7 @@ pub fn solve_viscous_from(
 
         let t_a = std::time::Instant::now();
         // D matrisi (ue_i'nin m_j'ye duyarlılığı) — sütun sütun
-        let dmat = build_d(&asm, &gmat, &wm, k, n, nw, nwp, ns, &warc);
+        let dmat = build_d(&asm, &gmat, &wm, &wn, k, n, nw, nwp, ns, &warc);
 
         // Artıklar ve Jacobian
         let stations: Vec<St> = (0..nn).map(|i| St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] }).collect();
@@ -1258,7 +1275,7 @@ fn sigma(mm: &[f64], k: usize, asm: &Assembly, n: usize, nwp: usize, warc: &[f64
 
 /// D[i][j] = ∂ue_i/∂m_j
 #[allow(clippy::too_many_arguments)]
-fn build_d(asm: &Assembly, gmat: &[f64], wm: &[f64], k: usize, n: usize, nw: usize, nwp: usize, ns: usize, warc: &[f64]) -> Vec<f64> {
+fn build_d(asm: &Assembly, gmat: &[f64], wm: &[f64], wn: &WakeNodes, k: usize, n: usize, nw: usize, nwp: usize, ns: usize, warc: &[f64]) -> Vec<f64> {
     let np = n + 1;
     let nn = np + nw;
     let mut d = vec![0.0; nn * nn];
@@ -1273,18 +1290,126 @@ fn build_d(asm: &Assembly, gmat: &[f64], wm: &[f64], k: usize, n: usize, nw: usi
             let dg: f64 = nz.iter().map(|&(p, v)| gmat[i * ns + p] * v).sum();
             d[i * nn + j] = if i <= k { dg } else { -dg };
         }
-        let mid: Vec<f64> = (0..nwp).map(|w| nz.iter().map(|&(p, v)| wm[w * ns + p] * v).sum()).collect();
         for w in 0..nw {
             d[(np + w) * nn + j] = if w == 0 {
                 0.5 * (d[j] + d[n * nn + j])
-            } else if w == nw - 1 {
-                mid[nwp - 1]
+            } else if w == 1 {
+                0.5 * nz.iter().map(|&(p, v)| (wm[p] + wm[ns + p]) * v).sum::<f64>()
             } else {
-                0.5 * (mid[w - 1] + mid[w])
+                let direct = if j >= np { wn.l[w * nw + (j - np)] } else { 0.0 };
+                nz.iter().map(|&(p, v)| wn.s[w * ns + p] * v).sum::<f64>() + direct
             };
         }
     }
     d
+}
+
+/// İz düğümü hız katsayıları: ue_w = c_w + Σ s_wj σ_j + Σ l_wq m_q (w ≥ 1).
+/// `s`: profil kaynak panellerinin doğrudan etkisi + tüm panellerin γ
+/// üzerinden etkisi; `l`: iz kaynaklarının (doğrusal yarım paneller) doğrudan
+/// etkisi, iz kütle açıkları m_q cinsinden.
+struct WakeNodes {
+    c: Vec<f64>,
+    s: Vec<f64>,
+    l: Vec<f64>,
+}
+
+/// Doğrusal şiddetli kaynak parçası (yerel x ekseni boyunca 0..h, σ = a + bξ)
+/// için yerel hız katsayıları: (u_a, u_b, w_a, w_b), u = u_a·a + u_b·b.
+/// Uç noktada (r = 0) ln r düşürülür (komşu parçayla tekillik götürülür).
+fn lin_source_coef(x: f64, z: f64, h: f64) -> (f64, f64, f64, f64) {
+    let r1 = x.hypot(z);
+    let r2 = (x - h).hypot(z);
+    let tiny = 1e-12 * h.max(1e-12);
+    let ln1 = if r1 > tiny { r1.ln() } else { 0.0 };
+    let ln2 = if r2 > tiny { r2.ln() } else { 0.0 };
+    let lr = ln1 - ln2;
+    let phi = if z.abs() > tiny { (x / z).atan() - ((x - h) / z).atan() } else { 0.0 };
+    let k = 0.5 / std::f64::consts::PI;
+    (k * lr, k * (x * lr - h + z * phi), k * phi, k * (x * phi - z * lr))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wake_node_matrices(
+    asm: &Assembly,
+    gmat: &[f64],
+    g_inv: &[f64],
+    wx: &[f64],
+    wy: &[f64],
+    n: usize,
+    nw: usize,
+    ns: usize,
+    ca: f64,
+    sa: f64,
+    panel_ends: &dyn Fn(usize) -> (f64, f64, f64, f64),
+) -> WakeNodes {
+    let np = n + 1;
+    let nwp = nw - 1;
+    let seg = |p: usize| {
+        let l = (wx[p + 1] - wx[p]).hypot(wy[p + 1] - wy[p]);
+        (l, (wx[p + 1] - wx[p]) / l, (wy[p + 1] - wy[p]) / l)
+    };
+    // Düğüm teğeti: komşu panel teğetlerinin ortalaması
+    let tan = |w: usize| {
+        let (_, ax, ay) = seg(w.saturating_sub(1).min(nwp - 1));
+        let (_, bx, by) = seg(w.min(nwp - 1));
+        let (tx, ty) = (ax + bx, ay + by);
+        let l = tx.hypot(ty);
+        (tx / l, ty / l)
+    };
+    // Düğüm ve panel ortası kaynak şiddetlerinin m cinsinden katsayıları
+    // (iz düğüm indeksleri q üzerinde seyrek vektörler)
+    let node_sig = |i: usize| -> Vec<(usize, f64)> {
+        let (a, b) = if i == 0 { (0, 1) } else if i == nw - 1 { (nw - 2, nw - 1) } else { (i - 1, i + 1) };
+        let d = (wx[b] - wx[a]).hypot(wy[b] - wy[a]);
+        vec![(b, 1.0 / d), (a, -1.0 / d)]
+    };
+    let mid_sig = |p: usize| -> Vec<(usize, f64)> {
+        let (l, _, _) = seg(p);
+        vec![(p + 1, 1.0 / l), (p, -1.0 / l)]
+    };
+    let mut c = vec![0.0; nw];
+    let mut s = vec![0.0; nw * ns];
+    let mut lm = vec![0.0; nw * nw];
+    for w in 1..nw {
+        let (px, py) = (wx[w], wy[w]);
+        let (tx, ty) = tan(w);
+        let vg = asm.vortex_unit_velocity(px, py, None);
+        let vgt: Vec<f64> = vg.iter().map(|(vx, vy)| vx * tx + vy * ty).collect();
+        c[w] = ca * tx + sa * ty + (0..np).map(|k| vgt[k] * g_inv[k]).sum::<f64>();
+        for j in 0..ns {
+            let mut v: f64 = (0..np).map(|k| vgt[k] * gmat[k * ns + j]).sum();
+            if j < n {
+                let (x1, y1, x2, y2) = panel_ends(j);
+                let (vx, vy) = source_velocity(x1, y1, x2, y2, px, py, false);
+                v += vx * tx + vy * ty;
+            }
+            s[w * ns + j] = v;
+        }
+        // İz kaynakları: her panel iki doğrusal yarım parça
+        for p in 0..nwp {
+            let (l, ptx, pty) = seg(p);
+            let h = 0.5 * l;
+            let (nx, ny) = (-pty, ptx);
+            let pieces = [((wx[p], wy[p]), node_sig(p), mid_sig(p)), ((wx[p] + h * ptx, wy[p] + h * pty), mid_sig(p), node_sig(p + 1))];
+            for ((sx, sy), sa_, sb_) in pieces {
+                let (dx, dy) = (px - sx, py - sy);
+                let (x, z) = (dx * ptx + dy * pty, dx * nx + dy * ny);
+                let (ua, ub, wa, wb) = lin_source_coef(x, z, h);
+                // global hız katsayıları → düğüm teğetine izdüşüm
+                let ka = (ua * ptx + wa * nx) * tx + (ua * pty + wa * ny) * ty;
+                let kb = (ub * ptx + wb * nx) * tx + (ub * pty + wb * ny) * ty;
+                // σ = σ_start + (σ_end − σ_start)/h · ξ
+                for &(q, v) in &sa_ {
+                    lm[w * nw + q] += v * (ka - kb / h);
+                }
+                for &(q, v) in &sb_ {
+                    lm[w * nw + q] += v * kb / h;
+                }
+            }
+        }
+    }
+    WakeNodes { c, s, l: lm }
 }
 
 /// Basınç integrali: (Cl, Cm c/4)
@@ -1305,4 +1430,31 @@ fn forces(x: &[f64], y: &[f64], gamma: &[f64], a: f64) -> (f64, f64) {
         mz += xm * py - ym * px;
     }
     (fy * a.cos() - fx * a.sin(), -mz)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lin_source_coef;
+
+    /// Doğrusal kaynak katsayıları sayısal integralle (orta nokta kuralı, 2e5 parça)
+    #[test]
+    fn linear_source_matches_quadrature() {
+        let (h, a, b) = (0.3, 0.7, -1.9);
+        for (x, z) in [(0.1, 0.05), (-0.2, 0.1), (0.5, -0.07), (0.45, 0.0), (-0.1, 0.0), (0.15, -0.3)] {
+            let nq = 200_000;
+            let (mut u, mut w) = (0.0, 0.0);
+            for i in 0..nq {
+                let xi = (i as f64 + 0.5) * h / nq as f64;
+                let sig = a + b * xi;
+                let r2 = (x - xi) * (x - xi) + z * z;
+                u += sig * (x - xi) / r2;
+                w += sig * z / r2;
+            }
+            let k = h / nq as f64 / (2.0 * std::f64::consts::PI);
+            let (ua, ub, wa, wb) = lin_source_coef(x, z, h);
+            let (uc, wc) = (ua * a + ub * b, wa * a + wb * b);
+            assert!((uc - u * k).abs() < 1e-6, "u ({x},{z}): {uc} / {}", u * k);
+            assert!((wc - w * k).abs() < 1e-6, "w ({x},{z}): {wc} / {}", w * k);
+        }
+    }
 }
