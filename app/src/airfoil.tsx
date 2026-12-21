@@ -23,6 +23,15 @@ type Mode = "inviscid" | "viscous";
 type View = "point" | "polar";
 type BlQty = "cf" | "hk" | "theta" | "dstar" | "ue";
 
+type Source = "naca" | "lib" | "file";
+
+interface LibItem {
+  id: string;
+  title: string;
+  t: number;
+  m: number;
+}
+
 interface StoredPolar {
   label: string;
   color: string;
@@ -36,6 +45,12 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
   const [closedTe, setClosedTe] = useState(false);
   const [panels, setPanels] = useState(160);
   const [fileText, setFileText] = useState<string | null>(null);
+  const [source, setSource] = useState<Source>("naca");
+  const [libQuery, setLibQuery] = useState("");
+  const [libTMin, setLibTMin] = useState("");
+  const [libTMax, setLibTMax] = useState("");
+  const [libHits, setLibHits] = useState<{ total: number; items: LibItem[] }>({ total: 0, items: [] });
+  const [libId, setLibId] = useState("e387");
   const [foil, setFoil] = useState<AirfoilData | null>(null);
   // ---- analiz ----
   const [mode, setMode] = useState<Mode>("viscous");
@@ -69,11 +84,26 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
   const reValid = Number.isFinite(re) && re >= 1e3 && re <= 1e9;
 
   useEffect(() => {
-    const req = fileText
-      ? call<AirfoilData>("load_dat", { text: fileText, panels })
-      : call<AirfoilData>("naca", { designation, verticalThickness: vertical, closedTe, panels });
+    const req =
+      source === "file" && fileText
+        ? call<AirfoilData>("load_dat", { text: fileText, panels })
+        : source === "lib"
+          ? call<AirfoilData>("lib_load", { id: libId, panels })
+          : call<AirfoilData>("naca", { designation, verticalThickness: vertical, closedTe, panels });
     req.then((f) => (setFoil(f), setError(null))).catch((e) => setError(String(e.message ?? e)));
-  }, [designation, vertical, closedTe, panels, fileText]);
+  }, [source, designation, vertical, closedTe, panels, fileText, libId]);
+
+  // Kütüphane araması (yazarken, kısa gecikmeyle)
+  useEffect(() => {
+    if (source !== "lib") return;
+    const pctOrNull = (s: string) => (s.trim() === "" || !Number.isFinite(parseNum(s)) ? undefined : parseNum(s) / 100);
+    const timer = setTimeout(() => {
+      call<{ total: number; items: LibItem[] }>("lib_search", { query: libQuery, limit: 300, tMin: pctOrNull(libTMin), tMax: pctOrNull(libTMax) })
+        .then(setLibHits)
+        .catch((e) => setError(String(e.message ?? e)));
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [source, libQuery, libTMin, libTMax]);
 
   const viscArgs = () => ({ x: foil!.x, y: foil!.y, re, ncrit, xtrUpper: xtrU, xtrLower: xtrL, xfoilMode });
 
@@ -110,7 +140,10 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
 
   const onFile = async (e: Event) => {
     const f = (e.currentTarget as HTMLInputElement).files?.[0];
-    if (f) setFileText(await f.text());
+    if (f) {
+      setFileText(await f.text());
+      setSource("file");
+    }
   };
 
   const download = (text: string, name: string) => {
@@ -230,16 +263,45 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
       <aside class="inputs">
         <section>
           <h3>{t.airfoil}</h3>
-          <div class="seg" role="radiogroup" aria-label={t.source}>
-            <button role="radio" aria-checked={!fileText} onClick={() => setFileText(null)}>
+          <div class="seg three" role="radiogroup" aria-label={t.source}>
+            <button role="radio" aria-checked={source === "naca"} onClick={() => setSource("naca")}>
               NACA
             </button>
-            <label role="radio" aria-checked={!!fileText} class="filebtn">
+            <button role="radio" aria-checked={source === "lib"} onClick={() => setSource("lib")}>
+              {t.library}
+            </button>
+            <label role="radio" aria-checked={source === "file"} class="filebtn">
               {t.loadFile}
               <input type="file" accept=".dat,.txt" onChange={onFile} />
             </label>
           </div>
-          {!fileText && (
+          {source === "lib" && (
+            <div class="lib">
+              <label class="field">
+                <span>{t.search}</span>
+                <input type="search" value={libQuery} placeholder="e387, clark y, s1223…" onInput={(e) => setLibQuery(e.currentTarget.value)} />
+              </label>
+              <div class="field range">
+                <span>{t.thickness} %</span>
+                <input aria-label={t.min} inputMode="decimal" placeholder={t.min} value={libTMin} onInput={(e) => setLibTMin(e.currentTarget.value)} />
+                <span class="dash">–</span>
+                <input aria-label={t.max} inputMode="decimal" placeholder={t.max} value={libTMax} onInput={(e) => setLibTMax(e.currentTarget.value)} />
+              </div>
+              <ul class="liblist" role="listbox" aria-label={t.library}>
+                {libHits.items.map((it) => (
+                  <li key={it.id} role="option" aria-selected={it.id === libId} tabIndex={0} onClick={() => setLibId(it.id)} onKeyDown={(e) => e.key === "Enter" && setLibId(it.id)} title={it.title}>
+                    <span class="nm">{it.id}</span>
+                    <span class="tc">{num(it.t * 100, 1)}</span>
+                    <span class="tt">{it.title}</span>
+                  </li>
+                ))}
+              </ul>
+              <p class="note">
+                {libHits.total > libHits.items.length ? t.libShown(libHits.items.length, libHits.total) : t.libCount(libHits.total)} {t.libSource}
+              </p>
+            </div>
+          )}
+          {source === "naca" && (
             <>
               <label class="field">
                 <span>{t.nacaDesignation}</span>

@@ -4,6 +4,7 @@
 //! firar kenarı (alt). Profil normalize edildiğinde hücum kenarı (0,0),
 //! firar kenarı orta noktası (1,0) olur.
 
+pub mod db;
 pub mod io;
 pub mod naca;
 pub mod panel;
@@ -52,6 +53,9 @@ impl Airfoil {
     pub fn new(name: impl Into<String>, x: Vec<f64>, y: Vec<f64>) -> Result<Self, GeometryError> {
         if x.len() != y.len() || x.len() < 10 {
             return Err(GeometryError::TooFewPoints(x.len().min(y.len())));
+        }
+        if !x.iter().chain(y.iter()).all(|v| v.is_finite()) {
+            return Err(GeometryError::Parse("non-finite coordinate".into()));
         }
         // Art arda tekrar eden noktaları ayıkla
         let mut xs = vec![x[0]];

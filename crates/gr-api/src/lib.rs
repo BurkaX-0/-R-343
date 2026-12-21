@@ -56,6 +56,32 @@ struct NacaArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct LibSearchArgs {
+    #[serde(default)]
+    query: String,
+    #[serde(default = "default_limit")]
+    limit: usize,
+    /// Kalınlık / veter aralığı (ör. 0.08–0.14); verilmezse sınırsız.
+    #[serde(default)]
+    t_min: Option<f64>,
+    #[serde(default)]
+    t_max: Option<f64>,
+}
+
+fn default_limit() -> usize {
+    200
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LibLoadArgs {
+    id: String,
+    #[serde(default)]
+    panels: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct DatArgs {
     text: String,
     /// 0: dosyadaki noktaları olduğu gibi kullan
@@ -176,6 +202,30 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             }
             Ok(json!(AirfoilDto::from(&foil)))
         }
+        "lib_search" => {
+            let a: LibSearchArgs = args(input)?;
+            let hits: Vec<_> = gr_core::airfoil::db::search(&a.query)
+                .into_iter()
+                .filter(|e| a.t_min.is_none_or(|t| e.thickness >= t) && a.t_max.is_none_or(|t| e.thickness <= t))
+                .collect();
+            let items: Vec<Value> = hits
+                .iter()
+                .take(a.limit.min(1000))
+                .map(|e| json!({"id": e.id, "title": e.title, "t": e.thickness, "tx": e.thickness_x, "m": e.camber, "mx": e.camber_x}))
+                .collect();
+            Ok(json!({"total": hits.len(), "items": items}))
+        }
+        "lib_load" => {
+            let a: LibLoadArgs = args(input)?;
+            let e = gr_core::airfoil::db::get(&a.id).ok_or_else(|| format!("airfoil not in library: {}", a.id))?;
+            let mut foil = e.airfoil().normalized();
+            // Kütüphane dosyaları çok sık noktalı olabilir: varsayılan olarak yeniden panelle.
+            let n = if a.panels > 0 { a.panels } else { 160 };
+            if a.panels > 0 || foil.len() > MAX_PANELS + 1 {
+                foil = foil.repanel(n.clamp(20, MAX_PANELS));
+            }
+            Ok(json!(AirfoilDto::from(&foil)))
+        }
         "export_dat" => {
             let a: ExportArgs = args(input)?;
             let foil = Airfoil::new(a.name, a.x, a.y).map_err(|e| e.to_string())?;
@@ -273,5 +323,19 @@ mod tests {
         assert!(dispatch("naca", json!({"designation": "9x"})).is_err());
         assert!(dispatch("nope", json!({})).is_err());
         assert!(dispatch("atmosphere", json!({"altitudeM": 1e6})).is_err());
+    }
+
+    #[test]
+    fn library_commands() {
+        let r = dispatch("lib_search", json!({"query": "e387"})).unwrap();
+        let v = r;
+        assert_eq!(v["items"][0]["id"], "e387");
+        let r = dispatch("lib_search", json!({"tMin": 0.2, "tMax": 0.21, "limit": 5})).unwrap();
+        let v = r;
+        assert!(v["total"].as_u64().unwrap() > 5 && v["items"].as_array().unwrap().len() == 5);
+        let r = dispatch("lib_load", json!({"id": "clarky", "panels": 120})).unwrap();
+        let v = r;
+        let n = v["x"].as_array().unwrap().len();
+        assert!((120..=121).contains(&n), "n={n}");
     }
 }

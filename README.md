@@ -15,3 +15,6 @@ cd app && npm install
 npx tauri dev                # masaüstü uygulamasını çalıştır (Windows: Rust + Node gerekli)
 ```
 Windows yükleyicisi her `main` gönderiminde GitHub Actions'ta derlenir (Actions → son çalışma → Artifacts).
+
+## Veri kaynakları
+Profil kütüphanesi: [UIUC Airfoil Coordinates Database](https://m-selig.ae.illinois.edu/ads/coord_database.html) (Michael Selig, Illinois Üniversitesi), [AeroSandbox](https://github.com/peterdsharpe/AeroSandbox) derlemesi üzerinden. Dosya başlıkları (tasarımcı atıfları dahil) olduğu gibi korunur; Selig'in bazı profilleri CC BY 4.0 lisanslıdır.

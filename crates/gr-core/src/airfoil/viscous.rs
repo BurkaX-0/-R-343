@@ -25,11 +25,15 @@ pub struct ViscousOptions {
     /// Türbülanslı Cf çarpanı (1.0 = XFOIL uyumlu)
     pub cffac: f64,
     pub max_iter: usize,
+    /// Yedek strateji (kabarcıklı durumlar için; varsayılan kapalı):
+    /// laminer ayrılmalı yüzey ilk tahminde ters modda yürütülür ve Newton
+    /// adımında δ* ile ue ayrıca sınırlanır (XFOIL UPDATE gibi).
+    pub alt_strategy: bool,
 }
 
 impl ViscousOptions {
     pub fn new(re: f64) -> Self {
-        ViscousOptions { re, ncrit: 9.0, xtr_upper: 1.0, xtr_lower: 1.0, cffac: CFFAC_CALIBRATED, max_iter: 80 }
+        ViscousOptions { re, ncrit: 9.0, xtr_upper: 1.0, xtr_lower: 1.0, cffac: CFFAC_CALIBRATED, max_iter: 80, alt_strategy: false }
     }
 }
 
@@ -384,13 +388,19 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
         if matches!(&cold, Ok(r) if r.converged) {
             return cold;
         }
+        // Laminer kabarcıklı durumlar: ters modlu ilk tahminle soğuk başlangıç
+        let alt = ViscousOptions { alt_strategy: true, ..opts.clone() };
+        let cold_alt = solve_viscous_from(airfoil, alpha, &alt, None);
+        if matches!(&cold_alt, Ok(r) if r.converged) {
+            return cold_alt;
+        }
         // Sürekli başlatma: kolay bir açıdan hedefe ≤1° adımlarla yürü
         if warm.is_none() {
-            for a0 in [0.0_f64, 2.0, -2.0, 4.0] {
+            for (a0, o) in [0.0_f64, 2.0, -2.0, 4.0].into_iter().flat_map(|a| [(a, opts), (a, &alt)]) {
                 if (a0 - alpha).abs() < 1e-9 {
                     continue;
                 }
-                let Ok(r0) = solve_viscous_from(airfoil, a0, opts, None) else { continue };
+                let Ok(r0) = solve_viscous_from(airfoil, a0, o, None) else { continue };
                 if !r0.converged {
                     continue;
                 }
@@ -460,11 +470,12 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
     // (farklı çözüm dalı) komşusunun çözümünden yeniden başlatılır.
     for _pass in 0..2 {
         for q in 1..idx.len().saturating_sub(1) {
-            let (a, i, b) = (idx[q - 1], idx[q], idx[q + 1]);
+            // En yakın yakınsamış komşular (araya yakınsamamış nokta düşebilir)
+            let conv = |j: usize| matches!(&out[idx[j]], Ok(r) if r.converged);
+            let Some(qa) = (0..q).rev().find(|&j| conv(j)) else { continue };
+            let Some(qb) = (q + 1..idx.len()).find(|&j| conv(j)) else { continue };
+            let (a, i, b) = (idx[qa], idx[q], idx[qb]);
             let (Ok(ra), Ok(ri), Ok(rb)) = (&out[a], &out[i], &out[b]) else { continue };
-            if !(ra.converged && rb.converged) {
-                continue;
-            }
             let w = (alphas[i] - alphas[a]) / (alphas[b] - alphas[a]);
             let pred = ra.cl + w * (rb.cl - ra.cl);
             if ri.converged && (ri.cl - pred).abs() < 0.06 {
@@ -700,18 +711,29 @@ pub fn solve_viscous_from(
             let xs: Vec<f64> = side.iter().map(|&i| xi[i]).collect();
             let us: Vec<f64> = side.iter().map(|&i| ue0[i].abs().max(1e-4)).collect();
             let t0 = (0.075 * nu * xs[0] / us[0]).sqrt();
-            let r = crate::bl::march::march_opt(&xs, &us, crate::bl::march::Start::Laminar { theta: t0, hk: 2.216, n: 0.0 }, &p, 0.002, INVERSE_INIT);
+            let start = crate::bl::march::Start::Laminar { theta: t0, hk: 2.216, n: 0.0 };
+            let mut r = crate::bl::march::march_opt(&xs, &us, start, &p, 0.002, INVERSE_INIT);
+            // Doğrudan yürütme laminer ayrılmada yarıda kaldıysa bu yüzeyi ters modla
+            // yeniden yürüt (laminer kabarcık → geçiş → yeniden tutunma).
+            let laminar_sep = r.stations.last().is_some_and(|s| !s.turbulent);
+            if r.stations.len() < side.len() && laminar_sep && opts.alt_strategy {
+                let ri = crate::bl::march::march_opt(&xs, &us, start, &p, 0.002, true);
+                if ri.stations.len() == side.len() && ri.stations.iter().all(|s| s.theta.is_finite() && s.hk.is_finite()) {
+                    r = ri;
+                }
+            }
             if std::env::var("GR_DEBUG").is_ok() {
                 let ns_ = r.stations.len();
                 eprintln!("  yürütme: {} istasyon / {} düğüm, ayrılma {:?}, geçiş {:?}", ns_, side.len(), r.x_separation, r.x_transition);
-                for st in r.stations.iter().rev().take(3) {
+                let every = std::env::var("GR_DEBUG_ALL").is_ok();
+                for st in r.stations.iter().rev().take(if every { 999 } else { 3 }).collect::<Vec<_>>().into_iter().rev() {
                     eprintln!("    x={:.4} θ={:.3e} δ*={:.3e} Hk={:.3} z={:.3e} turb={}", st.x, st.theta, st.dstar, st.hk, st.z, st.turbulent);
                 }
             }
             for (q, &i) in side.iter().enumerate() {
                 if let Some(st) = r.stations.get(q) {
                     th[i] = st.theta;
-                    mm[i] = st.dstar * us[q];
+                    mm[i] = st.dstar * st.ue;
                     zz[i] = st.z;
                     regime[i] = if st.turbulent { Regime::Turbulent } else { Regime::Laminar };
                 } else {
@@ -1028,6 +1050,25 @@ pub fn solve_viscous_from(
         let mut rlx: f64 = 1.0;
         let mut dmax: f64 = 0.0;
         let mut dmax_at = (0usize, 0usize);
+        // ue değişimi Δue = D·Δm; δ* değişimi buradan: Δδ* = (Δm − δ*·Δue)/ue.
+        // XFOIL gibi δ* ve ue ayrı sınırlanır (m sınırı tek başına yetmez:
+        // kabarcıkta ue büyük değişirken m küçük değişebilir, H uçar).
+        let due_step: Vec<f64> = (0..nn).map(|i| (0..nn).map(|j| dmat[i * nn + j] * dx[3 * j + 1]).sum()).collect();
+        for i in (0..nn).filter(|_| opts.alt_strategy) {
+            let uei = ue[i].abs().max(1e-6);
+            let ds = mm[i] / uei;
+            let dds = (dx[3 * i + 1] - ds * due_step[i]) / uei / ds.max(1e-12);
+            if dds < -0.5 {
+                rlx = rlx.min(-0.5 / dds);
+            }
+            if dds > 1.5 {
+                rlx = rlx.min(1.5 / dds);
+            }
+            let du = due_step[i].abs() / 0.25;
+            if du > 1.5 {
+                rlx = rlx.min(1.5 / du);
+            }
+        }
         for i in 0..nn {
             let dth = dx[3 * i] / th[i];
             let dm = dx[3 * i + 1] / mm[i].abs().max(1e-10);
@@ -1165,6 +1206,18 @@ pub fn solve_viscous_from(
             .collect(),
         hk: ids.iter().map(|&i| mm[i] / ue[i].abs().max(1e-9) / th[i]).collect(),
     };
+    // Fiziksel tutarlılık: iz başında ue testere dişi (Δue işaret değiştirerek
+    // salınıyor) ise bu ayrık denklemlerin sahte bir çözümüdür (dama tahtası
+    // modu); yakınsamış sayılmaz, böylece yedek stratejiler denenir.
+    let sawtooth = {
+        let w: Vec<f64> = (np..(np + 8).min(nn)).map(|i| ue[i]).collect();
+        let d: Vec<f64> = w.windows(2).map(|p| p[1] - p[0]).filter(|v| v.abs() > 0.01).collect();
+        d.windows(2).filter(|p| p[0] * p[1] < 0.0).count() >= 2
+    };
+    if sawtooth && std::env::var("GR_DEBUG").is_ok() {
+        eprintln!("  iz başında testere dişi ue: sahte çözüm");
+    }
+    let converged = converged && !sawtooth;
     Ok(ViscousResult {
         alpha_deg,
         cl,

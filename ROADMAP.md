@@ -36,11 +36,19 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - [ ] AÇIK: sivri TE'de düşük/yüksek α Cl farkı XFOIL'e göre 0.02–0.036 (Cd ve geçiş uyumlu)
 - [x] Doğrulama turu: Cdf XFOIL döküm integraliyle %0.2 (XFOIL polar "CDp" = basınç integrali, CD−CDF değil); durma noktası salınımı giderildi; düşük Re (1e5, 3e5) NACA 2412/4415 XFOIL'e Cd %2.1, Cl ≤0.017
 - [x] HATA DÜZELTİLDİ: yakınsama kriteri sönümlenmiş adıma bakıyordu (sahte "yakınsadı"); artık adım + artık birlikte. Tüm doğrulama testleri yeni kriterle de geçiyor
-- [ ] AÇIK (öncelikli): ince/sivri firar kenarlı profiller (E387, kama ~4°) yakınsamıyor. Kök neden: Neumann (normal hız) panel formülasyonu ince TE'de kötü koşullu. Çözüm: XFOIL gibi akım fonksiyonu (Dirichlet) formülasyonuna geçiş
+- [x] Akım fonksiyonu (ψ, Dirichlet) panel formülasyonuna geçildi: XFOIL ile ΔCp ≤ 0.0002, ΔCl ≤ 0.0006. İnce firar kenarlı E387 (Re 2e5/3e5) artık yakınsıyor: XFOIL'e Cd %0.5, Cl ≤ 0.004
+- [x] Polar düzgünlük denetimi: komşularından sapan nokta (yanlış çözüm dalı) komşu çözümden yeniden başlatılır; tek nokta analizi de komşu açılarla doğrulanır
+- [x] E387 / NASA TM-4062 tünel karşılaştırması: Cd −%6…−10, Cl +%5 (α=4°), +%15 (α=0°); XFOIL'in kendisiyle aynı sapma
+- [x] Kütüphane sağlamlık taraması (218 profil × α 0/4/8°, Re 1e6): ilk durumda %27'si en az bir açıda yakınsamıyordu
+- [x] Yedek strateji: laminer ayrılmada ters modlu ilk yürütme (Hk hedefi XFOIL MRCHUE gibi; ue bilinmeyen), yarılamalı adım, Newton'da δ* ve ue ayrı sınırları. Yalnızca varsayılan yol başarısızsa devreye girer (doğrulanmış durumlar değişmez)
+- [x] Sahte çözüm denetimi: iz başında testere dişi ue → yakınsamış sayılmaz. MH121 α 0–4°: Cl XFOIL'e ≤0.03, Cd %1 (α≤2°)
+- [ ] AÇIK (öncelikli): iz ue'si panel ortası değerlerinin ortalaması → dama tahtası modu serbest; iz düğümlerinde doğrusal kaynaklı hız hesabı gerekli (sahte dalların kök nedeni)
+- [ ] AÇIK: S1223 (m=%8.7) hiçbir Re'de yakınsamıyor; FX 63-158 de. Geçiş hızla öne kayarken (MH121 α 2.5–3.5°) xtr XFOIL'den geride
 - [ ] Rüzgâr tüneli: Ladson TM-4074 (NACA 0012, Re 6e6, sargı kum şeridi) Cd −%3…−30, Cl +0.004…+0.14 (α↑); kaba şerit pürüzlülüğü modellenmiyor → temiz veri gerekli (E387 TM-4062)
 - [x] Viskoz analiz arayüzde: Re/Ncrit/zorlanmış geçiş/model, Re hesaplayıcı (kiriş-hız-irtifa), Cp viskoz+viskoz olmayan, sınır tabakası grafikleri (Cf, H, θ, δ*, ue), polar (Cl–α, Cl–Cd, Cm–α, Cl/Cd–α), çoklu polar, CSV
 - [x] Sağlamlık: 4 profil × 17 açı (−4…12°) varsayılan geometride hepsi yakınsıyor (test)
-- [ ] Profil veritabanı (UIUC/Airfoiltools, ~1600 profil) gömülü ve aranabilir
+- [x] Profil kütüphanesi gömülü: UIUC veritabanının 2174 profili (airfoiltools ile aynı küme), 655 KB; ad/başlık araması, kalınlık filtresi. Tümü ayrıştırılıp panel çözümüyle denetlendi (lift eğimi ince profil kuramına %12 içinde; sapanlar gerçek aşırı kamburlu profiller)
+- [x] Ayrıştırıcı düzeltmesi: 4 sayılı parametre satırı koordinat sanılıyordu (TASOPT dosyaları çöküyordu); NaN girdi reddi
 - İçe aktarma (Selig/Lednicer, UIUC), NACA 4/5 üretici, profil düzenleme (kamber, kalınlık, flap, yeniden panelleme)
 - İnviskid panel yöntemi (lineer vorteks), viskoz sınır tabakası + eᴺ geçiş, viskoz-inviskid etkileşim
 - Polar üretimi (α, Re, Mach, Ncrit taraması), Cp ve sınır tabakası grafikleri

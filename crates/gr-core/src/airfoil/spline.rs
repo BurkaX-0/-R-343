@@ -37,7 +37,7 @@ impl Spline {
 
     fn seg(&self, t: f64) -> usize {
         let n = self.s.len();
-        match self.s.binary_search_by(|v| v.partial_cmp(&t).unwrap()) {
+        match self.s.binary_search_by(|v| v.total_cmp(&t)) {
             Ok(i) => i.min(n - 2),
             Err(i) => i.saturating_sub(1).min(n - 2),
         }

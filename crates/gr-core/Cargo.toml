@@ -6,3 +6,4 @@ license.workspace = true
 description = "ΓR-343 hesap çekirdeği: atmosfer, birimler, çözücüler"
 
 [dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }

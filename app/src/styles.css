@@ -175,7 +175,23 @@ button { font: inherit; color: inherit; }
 .seg > * { background: #fff; border: 0; padding: 5px 8px; text-align: center; cursor: pointer; font-size: var(--t-1); }
 .seg > :first-child { border-right: 1px solid var(--rule); }
 .seg [aria-checked="true"] { background: var(--ink); color: var(--sheet); }
+.seg.three { grid-template-columns: 0.8fr 1fr 1.3fr; }
+.seg.three > :nth-child(2) { border-right: 1px solid var(--rule); }
 .filebtn { position: relative; }
+
+/* Profil kütüphanesi: arama, kalınlık aralığı, kaydırılabilir liste */
+.field.range { grid-template-columns: 1fr 4.2em auto 4.2em; align-items: center; column-gap: 6px; }
+.field.range .dash { color: var(--ink-2); }
+.liblist { list-style: none; margin: 0 0 6px; padding: 0; max-height: 260px; overflow-y: auto; border: 1px solid var(--rule); background: #fff; }
+.liblist li { display: grid; grid-template-columns: 1fr auto; padding: 4px 8px; border-bottom: 1px solid var(--film); cursor: pointer; }
+.liblist li:hover { background: var(--film); }
+.liblist li[aria-selected="true"] { background: var(--ink); color: var(--sheet); }
+.liblist li[aria-selected="true"] .tt { color: var(--rule); }
+.liblist li:focus-visible { outline: 2px solid var(--data); outline-offset: -2px; }
+.liblist .nm { font-weight: 600; }
+.liblist .tc { font-variant-numeric: tabular-nums; text-align: right; }
+.liblist .tt { grid-column: 1 / -1; color: var(--ink-2); font-size: var(--t-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib .note { margin-bottom: 12px; }
 .filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
 .readout { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 12px; }

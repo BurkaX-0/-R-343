@@ -112,6 +112,32 @@ fn solve3(a: [[f64; 3]; 3], b: V3) -> Option<V3> {
 }
 
 /// Bir adım: y1 (x1) → y2 (x2), kapalı yamuk + Newton
+/// Adım tutmazsa aralığı yarıya bölerek yeniden dener (durma noktası
+/// yakınında denklemler katıdır; başarısız Newton ayrılma demek değildir).
+#[allow(clippy::too_many_arguments)]
+fn step_adaptive(
+    turb: bool,
+    y: V3,
+    x1: f64,
+    x2: f64,
+    interp: &dyn Fn(f64, &[f64]) -> f64,
+    ue: &[f64],
+    due: &[f64],
+    p: &BlParams,
+    depth: u32,
+) -> Option<V3> {
+    let (u1, u2, d1, d2) = (interp(x1, ue), interp(x2, ue), interp(x1, due), interp(x2, due));
+    if let Some(v) = step(turb, y, x1, x2, u1, u2, d1, d2, p) {
+        return Some(v);
+    }
+    if depth == 0 {
+        return None;
+    }
+    let xm = 0.5 * (x1 + x2);
+    let ym = step_adaptive(turb, y, x1, xm, interp, ue, due, p, depth - 1)?;
+    step_adaptive(turb, ym, xm, x2, interp, ue, due, p, depth - 1)
+}
+
 fn step(turb: bool, y1: V3, x1: f64, x2: f64, u1: f64, u2: f64, du1: f64, du2: f64, p: &BlParams) -> Option<V3> {
     let f1 = rhs(turb, y1, u1, du1, p);
     let dx = x2 - x1;
@@ -173,6 +199,61 @@ fn step_inverse(turb: bool, y1: V3, hk: f64, x1: f64, x2: f64, u1: f64, u2: f64,
     [th, hk, z]
 }
 
+/// Ters adım: Hk₂ verilir; θ₂, ue₂ ve z₂ (N veya √Cτ) birlikte çözülür.
+/// ue gradyanı adımın kendisinden gelir: du/dx = (ue₂ − ue₁)/Δx.
+#[allow(clippy::too_many_arguments)]
+fn step_inverse_u(turb: bool, y1: V3, u1: f64, hk2: f64, x1: f64, x2: f64, p: &BlParams) -> Option<(V3, f64)> {
+    let dx = x2 - x1;
+    let res = |q: V3| {
+        let du = (q[1] - u1) / dx;
+        let f1 = rhs(turb, y1, u1, du, p);
+        let f2 = rhs(turb, [q[0], hk2, q[2]], q[1], du, p);
+        [
+            q[0] - y1[0] - 0.5 * dx * (f1[0] + f2[0]),
+            hk2 - y1[1] - 0.5 * dx * (f1[1] + f2[1]),
+            q[2] - y1[2] - 0.5 * dx * (f1[2] + f2[2]),
+        ]
+    };
+    let mut q = [y1[0], u1, y1[2]];
+    for _ in 0..40 {
+        let r = res(q);
+        if !r.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let scale = [q[0].abs().max(1e-12), q[1].abs().max(1e-6), q[2].abs().max(1e-3)];
+        let rs = [r[0] / scale[0], r[1], r[2] / scale[2]];
+        if rs.iter().all(|v| v.abs() < 1e-10) {
+            return Some(([q[0], hk2, q[2]], q[1]));
+        }
+        let mut j = [[0.0; 3]; 3];
+        for c in 0..3 {
+            let h = 1e-7 * scale[c];
+            let mut qp = q;
+            qp[c] += h;
+            let rp = res(qp);
+            for row in 0..3 {
+                j[row][c] = (rp[row] - r[row]) / h;
+            }
+        }
+        let d = solve3(j, [-r[0], -r[1], -r[2]])?;
+        // θ ve ue pozitif kalsın, ue adımı %20 ile sınırlı
+        let mut lam: f64 = 1.0;
+        if q[0] + d[0] <= 0.0 {
+            lam = lam.min(0.5 * q[0] / -d[0]);
+        }
+        if d[1].abs() > 0.2 * q[1] {
+            lam = lam.min(0.2 * q[1] / d[1].abs());
+        }
+        for k in 0..3 {
+            q[k] += lam * d[k];
+        }
+        if turb {
+            q[2] = q[2].max(1e-4);
+        }
+    }
+    None
+}
+
 /// `x`, `ue`: istasyonlar (x artan). Ara adımlar `max_dx` ile bölünür.
 pub fn march(x: &[f64], ue: &[f64], start: Start, p: &BlParams, max_dx: f64) -> MarchResult {
     march_opt(x, ue, start, p, max_dx, false)
@@ -219,28 +300,64 @@ pub fn march_opt(x: &[f64], ue: &[f64], start: Start, p: &BlParams, max_dx: f64,
     let mut out = MarchResult { stations: vec![mk(x[0], ue[0], y, turb)], x_transition: None, x_separation: None };
 
     let mut xc = x[0];
+    // Ayrılmış bölgede ters modda kal: doğrudan adım ayrılma tekilliği
+    // yüzünden fiziksel olmayan "tutunmuş" köke atlayabilir.
+    let mut separated = false;
+    // Ters modda çözülen ue (viskozsuz değerden ayrılır); doğrudan modda None
+    let mut ucur: Option<f64> = None;
     for i in 1..n {
         let sub = (((x[i] - x[i - 1]) / max_dx).ceil() as usize).max(1);
         for k in 1..=sub {
             let xn = x[i - 1] + (x[i] - x[i - 1]) * k as f64 / sub as f64;
-            let (u1, u2) = (interp(xc, ue), interp(xn, ue));
+            let (u1, u2) = (ucur.unwrap_or_else(|| interp(xc, ue)), interp(xn, ue));
             let (d1, d2) = (interp(xc, &due), interp(xn, &due));
-            let sep_lim = if turb { 2.8 } else { 3.8 };
-            let direct = step(turb, y, xc, xn, u1, u2, d1, d2, p)
-                .filter(|v| !inverse || (v[1] >= 1.02 && v[1] <= sep_lim && v[0] > 0.0));
+            // Doğrudan çözümün geçerli olduğu üst Hk sınırı (laminer 3,8, türbülanslı 2,5)
+            let sep_lim = if turb { 2.5 } else { 3.8 };
+            let direct = if inverse && separated {
+                None
+            } else {
+                step_adaptive(turb, y, xc, xn, &interp, &ue, &due, p, if inverse { 6 } else { 0 })
+                    .filter(|v| !inverse || (v[1] >= 1.02 && v[1] <= sep_lim && v[0] > 0.0))
+            };
             let mut yn = match direct {
-                Some(v) => v,
+                Some(v) => {
+                    ucur = None;
+                    v
+                }
                 None if inverse => {
                     // Hızlanan akışta başarısız adım ayrılma değildir: H'yi koru.
                     // Yavaşlayan akışta ayrılma: H sınırda tutulur.
+                    // Ayrılmış bölgede hedef Hk: laminerde yavaşça artar (kabarcık
+                    // büyür, N hızla yükselir), türbülansta hızla düşer (yeniden tutunma).
                     let accelerating = d2 > 0.0;
-                    let hk_t = if accelerating { y[1].clamp(1.5, sep_lim) } else { sep_lim };
+                    let g = (xn - xc) / y[0].max(1e-12);
+                    let hk_t = if accelerating {
+                        y[1].clamp(1.5, sep_lim)
+                    } else if turb {
+                        (y[1] - 0.15 * g).max(sep_lim)
+                    } else {
+                        (y[1] + 0.03 * g).max(sep_lim)
+                    };
                     if !accelerating && out.x_separation.is_none() {
                         out.x_separation = Some(xc);
                     }
-                    step_inverse(turb, y, hk_t, xc, xn, u1, u2, d1, d2, p)
+                    // Türbülanslı tabaka sınıra (2,5) inince doğrudan moda dönülür.
+                    separated = !accelerating && !(turb && hk_t <= sep_lim + 1e-9);
+                    match step_inverse_u(turb, y, u1, hk_t, xc, xn, p) {
+                        Some((v, u)) if !accelerating => {
+                            ucur = Some(u);
+                            v
+                        }
+                        _ => {
+                            ucur = None;
+                            step_inverse(turb, y, hk_t, xc, xn, u1, u2, d1, d2, p)
+                        }
+                    }
                 }
                 None => {
+                    if std::env::var("GR_DEBUG").is_ok() {
+                        eprintln!("    adım başarısız: x {xc:.5}→{xn:.5} ue {u1:.4}→{u2:.4} due {d1:.1}→{d2:.1} y={y:?} turb={turb}");
+                    }
                     out.x_separation = Some(xc);
                     return out;
                 }
@@ -250,14 +367,27 @@ pub fn march_opt(x: &[f64], ue: &[f64], start: Start, p: &BlParams, max_dx: f64,
                 let xt = xc + (xn - xc) * (p.ncrit - y[2]) / (yn[2] - y[2]);
                 let ut = interp(xt, ue);
                 let dt = interp(xt, &due);
-                let yt = step(false, y, xc, xt, u1, ut, d1, dt, p).unwrap_or(y);
+                let w = (xt - xc) / (xn - xc);
+                let lin = [y[0] + w * (yn[0] - y[0]), y[1] + w * (yn[1] - y[1]), p.ncrit];
+                let ut = if let Some(u) = ucur { u1 + w * (u - u1) } else { ut };
+                let yt = if inverse && separated { lin } else { step(false, y, xc, xt, u1, ut, d1, dt, p).unwrap_or(lin) };
                 out.x_transition = Some(xt);
                 let rt = ut * yt[0] / p.nu;
                 let s0 = CTRCON * (-CTRCEX / (yt[1] - 1.0)).exp() * cq(hs_turb(yt[1], rt), yt[1], yt[1], rt, false);
                 turb = true;
                 let yt_turb = [yt[0], yt[1], s0];
-                match step(true, yt_turb, xt, xn, ut, u2, dt, d2, p) {
-                    Some(v) => yn = v,
+                let direct_t = if inverse && separated { None } else { step(true, yt_turb, xt, xn, ut, u2, dt, d2, p) };
+                let inv_t = || {
+                    let hk_t = (yt[1] - 0.15 * (xn - xt) / yt[0]).max(2.5);
+                    step_inverse_u(true, yt_turb, ut, hk_t, xt, xn, p)
+                };
+                match direct_t.map(|v| (v, None)).or_else(|| if inverse { inv_t().map(|(v, u)| (v, Some(u))) } else { None }) {
+                    Some((v, u)) => {
+                        yn = v;
+                        if u.is_some() {
+                            ucur = u;
+                        }
+                    }
                     None => {
                         out.x_separation = Some(xt);
                         return out;
@@ -273,7 +403,7 @@ pub fn march_opt(x: &[f64], ue: &[f64], start: Start, p: &BlParams, max_dx: f64,
                 return out;
             }
         }
-        out.stations.push(mk(x[i], ue[i], y, turb));
+        out.stations.push(mk(x[i], ucur.unwrap_or(ue[i]), y, turb));
     }
     out
 }

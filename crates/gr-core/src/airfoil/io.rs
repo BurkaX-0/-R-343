@@ -3,9 +3,15 @@
 use super::{Airfoil, GeometryError};
 
 fn numbers(line: &str) -> Option<(f64, f64)> {
+    // Koordinat satırı tam iki sayıdır; başka satırlar (parametre, başlık) atlanır.
+    // Fortran üssü (1.0D-03) de kabul edilir.
     let mut it = line.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty());
-    let a = it.next()?.parse().ok()?;
-    let b = it.next()?.parse().ok()?;
+    let num = |t: &str| t.replace(['D', 'd'], "E").parse::<f64>().ok().filter(|v| v.is_finite());
+    let a = num(it.next()?)?;
+    let b = num(it.next()?)?;
+    if it.next().is_some() {
+        return None;
+    }
     Some((a, b))
 }
 
