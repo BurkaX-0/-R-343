@@ -5,10 +5,10 @@ import { Plot, Series } from "./plot";
 import { View3D } from "./view3d";
 import { Strings } from "./i18n";
 
-const num = (v: number, d: number) => v.toFixed(d).replace("-", "\u2212");
-const parseNum = (s: string) => Number(String(s).trim().replace(",", "."));
+export const num = (v: number, d: number) => v.toFixed(d).replace("-", "\u2212");
+export const parseNum = (s: string) => Number(String(s).trim().replace(",", "."));
 
-interface Row {
+export interface Row {
   y: string;
   chord: string;
   offset: string;
@@ -59,14 +59,15 @@ const DEFAULT_ROWS: Row[] = [
 ];
 
 /** "2412" → NACA, başka metin → kütüphane kimliği, boş → düz levha */
-const airfoilSpec = (s: string) => {
+export const airfoilSpec = (s: string) => {
   const v = s.trim();
   if (!v) return "";
   return /^\d{4,5}$/.test(v) ? `naca:${v}` : `lib:${v}`;
 };
 
-export function WingWorkspace({ t }: { t: Strings }) {
+export function WingWorkspace({ t, onRows }: { t: Strings; onRows?: (rows: Row[]) => void }) {
   const [rows, setRows] = useState<Row[]>(DEFAULT_ROWS);
+  useEffect(() => onRows?.(rows), [rows]);
   const [nc, setNc] = useState(16);
   const [nHalf, setNHalf] = useState(20);
   const [aFrom, setAFrom] = useState(-4);
@@ -488,7 +489,7 @@ export function WingWorkspace({ t }: { t: Strings }) {
                 <dd>{num(viscousRes ? cur.cd ?? cur.cdi : cur.cdi, 5)}</dd>
                 <dt>Cm</dt>
                 <dd>{num(cur.cm, 4)}</dd>
-                <dt>{viscousRes ? "L/D" : "e"}</dt>
+                <dt title={!viscousRes && res.warnings && groundOn && method !== "llt" ? t.effectiveENote : undefined}>{viscousRes ? "L/D" : groundOn && method !== "llt" ? t.effectiveE : "e"}</dt>
                 <dd>{viscousRes ? num(cur.cl / (cur.cd ?? cur.cdi), 1) : cur.e == null ? "—" : num(cur.e, 3)}</dd>
               </dl>
             )}
@@ -510,6 +511,7 @@ export function WingWorkspace({ t }: { t: Strings }) {
                 )}
               </p>
             )}
+            {groundOn && method !== "llt" && <p class="note">{t.effectiveENote}</p>}
             {cur && (
               <p class="note">
                 {cur.xcp != null && <>{t.centerOfPressure} x = {num(cur.xcp, 4)} m</>}

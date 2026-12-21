@@ -123,6 +123,44 @@ struct WingSectionArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SurfaceArgs {
+    #[serde(default)]
+    name: String,
+    /// "wing" | "htail" (simetrik) ya da "fin" (dikey, tek taraflı)
+    kind: String,
+    sections: Vec<WingSectionArgs>,
+    #[serde(default)]
+    x: f64,
+    #[serde(default)]
+    z: f64,
+    #[serde(default)]
+    incidence: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaneArgs {
+    surfaces: Vec<SurfaceArgs>,
+    #[serde(default = "default_nc")]
+    nc: usize,
+    #[serde(default = "default_nhalf")]
+    n_half: usize,
+    #[serde(default)]
+    alphas: Vec<f64>,
+    #[serde(default)]
+    span_alpha: Option<f64>,
+    #[serde(default)]
+    x_ref: Option<f64>,
+    #[serde(default)]
+    beta: f64,
+    #[serde(default)]
+    altitude: f64,
+    #[serde(default)]
+    mass: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WingArgs {
     sections: Vec<WingSectionArgs>,
     #[serde(default = "default_nc")]
@@ -448,6 +486,103 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 }),
             })
         }
+        "plane_solve" => {
+            use gr_core::wing::plane::{Kind, Plane, Surface};
+            use gr_core::wing::{Section, Wing};
+            let a: PlaneArgs = args(input)?;
+            if a.surfaces.is_empty() || a.surfaces.len() > 8 || a.alphas.len() > 100 {
+                return Err("1 to 8 surfaces and at most 100 angles".into());
+            }
+            if a.surfaces[0].kind == "fin" {
+                return Err("the first surface must be the main wing".into());
+            }
+            let nc = a.nc.clamp(2, 30);
+            let nh = a.n_half.clamp(2, 40);
+            let mut surfaces = Vec::new();
+            for (i, s) in a.surfaces.iter().enumerate() {
+                if s.sections.len() > 40 {
+                    return Err("too many sections".into());
+                }
+                let kind = match s.kind.as_str() {
+                    "wing" | "htail" => Kind::Symmetric,
+                    "fin" => Kind::Fin,
+                    _ => return Err(format!("unknown surface kind: {}", s.kind)),
+                };
+                if !(s.incidence.is_finite() && s.incidence.abs() <= 20.0 && s.x.is_finite() && s.z.is_finite()) {
+                    return Err("surface position or incidence out of range".into());
+                }
+                let mut secs = Vec::new();
+                for t in &s.sections {
+                    if !(t.dihedral.abs() < 89.0 && t.twist.abs() < 45.0) {
+                        return Err("dihedral or twist out of range".into());
+                    }
+                    secs.push(Section { y: t.y, chord: t.chord, offset: t.offset, dihedral_deg: t.dihedral, twist_deg: t.twist, airfoil: airfoil_spec(&t.airfoil)? });
+                }
+                let name = if s.name.is_empty() { format!("surface {}", i + 1) } else { s.name.clone() };
+                let wing = Wing::new(name.clone(), secs).map_err(|e| format!("invalid surface {name}: {e:?}"))?;
+                surfaces.push(Surface { name, kind, wing, pos: [s.x, 0.0, s.z], incidence_deg: s.incidence });
+            }
+            let total: usize = surfaces.iter().map(|s| if s.kind == Kind::Fin { nc * nh } else { 2 * nc * nh }).sum();
+            if total > 3000 {
+                return Err("too many panels (≤ 3000)".into());
+            }
+            if !(a.beta.is_finite() && a.beta.abs() <= 30.0) {
+                return Err("sideslip out of range (±30°)".into());
+            }
+            let mut p = Plane::new(surfaces, nc, nh).ok_or("singular VLM system (check geometry: overlapping surfaces?)")?;
+            if let Some(x) = a.x_ref {
+                p.x_ref = x;
+            }
+            let rho = isa_with_offset(a.altitude, 0.0).map_err(|_| "altitude out of range".to_string())?.density;
+            let area = p.reference.area;
+            let level_speed = |cl: f64| -> Value {
+                match a.mass {
+                    Some(m) if m > 0.0 && cl > 1e-6 => json!((2.0 * m * 9.80665 / (rho * area * cl)).sqrt()),
+                    _ => Value::Null,
+                }
+            };
+            let alphas = if a.alphas.is_empty() { vec![0.0, 2.0, 4.0, 6.0, 8.0] } else { a.alphas.clone() };
+            let fin = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
+            let res: Vec<_> = alphas.iter().map(|&al| p.solve(al, a.beta)).collect();
+            let points: Vec<Value> = res
+                .iter()
+                .map(|r| json!({"alpha": r.alpha_deg, "cl": r.cl, "cdi": r.cdi, "cm": r.cm, "cy": r.cy, "cRoll": r.c_roll, "cn": r.cn,
+                    "e": fin(r.e), "surfCl": r.surface_cl, "surfCm": r.surface_cm, "speed": level_speed(r.cl)}))
+                .collect();
+            // Denge (Cm = 0): VLM doğrusal → iki nokta yeter; β = 0'da
+            let r0 = p.solve(0.0, 0.0);
+            let st = p.stability(0.0);
+            let trim = if st.cm_alpha.abs() > 1e-9 {
+                // Cm(α) = Cm(0) + Cmα·α (Cmα 1/rad)
+                let at = (-r0.cm / st.cm_alpha).to_degrees();
+                let rt = p.solve(at, 0.0);
+                if at.abs() <= 25.0 { json!({"alpha": at, "cl": rt.cl, "cdi": rt.cdi, "speed": level_speed(rt.cl)}) } else { Value::Null }
+            } else {
+                Value::Null
+            };
+            let sa = a.span_alpha.unwrap_or(alphas[alphas.len() / 2]);
+            let rs = p.solve(sa, a.beta);
+            let quads: Vec<Value> = p.panel_quads().iter().zip(&rs.dcp).map(|(q, d)| json!({"p": q, "dcp": d})).collect();
+            let mut warnings: Vec<&str> = Vec::new();
+            if st.static_margin < 0.0 {
+                warnings.push("statically_unstable");
+            }
+            if st.cn_beta < 0.0 && p.surfaces.iter().any(|s| s.kind == Kind::Fin) {
+                warnings.push("directionally_unstable");
+            }
+            let r = &p.reference;
+            Ok(json!({
+                "reference": {"area": r.area, "span": r.span, "mac": r.mac, "macXLe": r.mac_x_le, "macY": r.mac_y, "aspectRatio": r.aspect_ratio},
+                "xRef": p.x_ref, "panels": p.panel_count(), "rho": rho, "beta": a.beta,
+                "surfaces": p.surfaces.iter().map(|s| json!({"name": s.name, "fin": s.kind == Kind::Fin})).collect::<Vec<_>>(),
+                "points": points,
+                "stability": {"clAlpha": st.cl_alpha, "cmAlpha": st.cm_alpha, "xNp": st.x_np, "staticMargin": st.static_margin,
+                    "cyBeta": st.cy_beta, "clBeta": st.cl_beta, "cnBeta": st.cn_beta},
+                "trim": trim,
+                "view": {"alpha": sa, "quads": quads},
+                "warnings": warnings,
+            }))
+        }
         "wing_solve" => {
             use gr_core::wing::{llt, vlm::Vlm, Section, Wing};
             let a: WingArgs = args(input)?;
@@ -766,6 +901,20 @@ mod tests {
         assert!((cl - 0.37).abs() < 0.01, "CL {cl}");
         assert!(r["points"][0]["cl"].as_f64().unwrap().abs() < 1e-6);
         assert!(dispatch("wing_solve", json!({"sections": [{"y": 0.0, "chord": 1.0}, {"y": 3.0, "chord": 1.0, "airfoil": "lib:nonexistent"}]})).is_err());
+        // Uçak: kanat + yatay kuyruk + dikey kuyruk
+        let rect = |semi: f64, c: f64| json!([{"y": 0.0, "chord": c}, {"y": semi, "chord": c}]);
+        let p = dispatch("plane_solve", json!({"surfaces": [
+            {"kind": "wing", "sections": rect(1.0, 0.25)},
+            {"kind": "htail", "sections": rect(0.3, 0.15), "x": 0.9, "z": 0.1, "incidence": -2.0},
+            {"kind": "fin", "sections": rect(0.2, 0.15), "x": 0.9, "z": 0.1}],
+            "xRef": 0.1, "alphas": [0.0, 4.0], "mass": 1.0, "nc": 8, "nHalf": 16})).unwrap();
+        let st = &p["stability"];
+        assert!(st["staticMargin"].as_f64().unwrap() > 0.05 && st["cnBeta"].as_f64().unwrap() > 0.0, "{st}");
+        let t = &p["trim"];
+        let at = t["alpha"].as_f64().unwrap();
+        assert!(at > 0.0 && at < 10.0 && t["speed"].as_f64().unwrap() > 5.0, "{t}");
+        assert_eq!(p["surfaces"].as_array().unwrap().len(), 3);
+        assert!(dispatch("plane_solve", json!({"surfaces": [{"kind": "fin", "sections": rect(0.2, 0.15)}]})).is_err());
     }
 
     #[test]

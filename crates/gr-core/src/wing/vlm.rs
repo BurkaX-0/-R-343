@@ -8,29 +8,29 @@ use super::{Mesh, Wing, WingRef};
 use crate::airfoil::panel::Lu;
 use std::f64::consts::PI;
 
-type V3 = [f64; 3];
+pub(super) type V3 = [f64; 3];
 
-fn sub(a: V3, b: V3) -> V3 {
+pub(super) fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn add(a: V3, b: V3) -> V3 {
+pub(super) fn add(a: V3, b: V3) -> V3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
-fn scale(a: V3, s: f64) -> V3 {
+pub(super) fn scale(a: V3, s: f64) -> V3 {
     [a[0] * s, a[1] * s, a[2] * s]
 }
-fn dot(a: V3, b: V3) -> f64 {
+pub(super) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: V3, b: V3) -> V3 {
+pub(super) fn cross(a: V3, b: V3) -> V3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
-fn norm(a: V3) -> f64 {
+pub(super) fn norm(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
 
 /// Birim şiddetli doğru parçası A→B'nin P'de indüklediği hız (Biot–Savart).
-fn segment(p: V3, a: V3, b: V3) -> V3 {
+pub(super) fn segment(p: V3, a: V3, b: V3) -> V3 {
     let (r1, r2) = (sub(p, a), sub(p, b));
     let c = cross(r1, r2);
     let c2 = dot(c, c);
@@ -44,7 +44,7 @@ fn segment(p: V3, a: V3, b: V3) -> V3 {
 }
 
 /// A'dan `d` (birim) yönünde sonsuza giden yarı sonsuz birim girdap.
-fn semi_infinite(p: V3, a: V3, d: V3) -> V3 {
+pub(super) fn semi_infinite(p: V3, a: V3, d: V3) -> V3 {
     let r = sub(p, a);
     let c = cross(d, r);
     let c2 = dot(c, c);
@@ -332,7 +332,7 @@ pub struct ProfileDrag {
 
 /// Birim şiddetli halkanın (firar kenarı halkasında arka kenar yerine iz
 /// bacakları) P'deki hızı. Köşe sırası: ön-sol, ön-sağ, arka-sağ, arka-sol.
-fn ring_velocity(r: &[V3; 4], te: bool, p: V3) -> V3 {
+pub(super) fn ring_velocity(r: &[V3; 4], te: bool, p: V3) -> V3 {
     let mut v = add(segment(p, r[0], r[1]), add(segment(p, r[1], r[2]), segment(p, r[3], r[0])));
     if te {
         let ex = [1.0, 0.0, 0.0];

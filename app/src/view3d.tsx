@@ -4,9 +4,11 @@ import { useRef, useState } from "preact/hooks";
 
 interface Props {
   /** (nc+1)×(ns+1) ızgara noktaları, satır = veter istasyonu */
-  pts: number[][];
-  nc: number;
-  ns: number;
+  pts?: number[][];
+  nc?: number;
+  ns?: number;
+  /** Ya da serbest dörtgenler (çok yüzeyli uçak); `values` aynı sırada */
+  quads?: number[][][];
   /** panel başına değer (i·ns + j), renk için */
   values?: number[];
   height: number;
@@ -18,7 +20,7 @@ const LIGHT = [0xe6, 0xea, 0xed];
 const DATA = [0x2a, 0x5c, 0x8a];
 const mix = (t: number) => `rgb(${LIGHT.map((c, k) => Math.round(c + (DATA[k] - c) * t)).join(",")})`;
 
-export function View3D({ pts, nc, ns, values, height, label, resetLabel }: Props) {
+export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, height, label, resetLabel }: Props) {
   const [az, setAz] = useState(235);
   const [el, setEl] = useState(38);
   const drag = useRef<{ x: number; y: number; az: number; el: number } | null>(null);
@@ -33,7 +35,8 @@ export function View3D({ pts, nc, ns, values, height, label, resetLabel }: Props
   const v = [w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]];
   const dot = (p: number[], q: number[]) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
 
-  const proj = pts.map((p) => [dot(p, u), dot(p, v), dot(p, w)]);
+  const p3 = (p: number[]) => [dot(p, u), dot(p, v), dot(p, w)];
+  const proj = freeQuads ? freeQuads.flat().map(p3) : pts.map(p3);
   const us = proj.map((p) => p[0]);
   const vs = proj.map((p) => p[1]);
   const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
@@ -48,13 +51,15 @@ export function View3D({ pts, nc, ns, values, height, label, resetLabel }: Props
   const vmax = values && values.length ? values.map(Math.abs).sort((p, q) => p - q)[Math.floor(0.95 * (values.length - 1))] || 1 : 1;
   const idx = (i: number, j: number) => i * (ns + 1) + j;
   const quads: { d: string; depth: number; fill: string }[] = [];
-  for (let i = 0; i < nc; i++)
-    for (let j = 0; j < ns; j++) {
-      const c = [idx(i, j), idx(i, j + 1), idx(i + 1, j + 1), idx(i + 1, j)].map((k) => proj[k]);
-      const depth = c.reduce((s, p) => s + p[2], 0) / 4;
-      const val = values ? Math.sqrt(Math.min(1, Math.abs(values[i * ns + j]) / vmax)) : 0;
-      quads.push({ d: `M${c.map((p) => `${sx(p).toFixed(1)},${sy(p).toFixed(1)}`).join("L")}Z`, depth, fill: mix(0.08 + 0.85 * val) });
-    }
+  const push = (c: number[][], value: number | undefined) => {
+    const depth = c.reduce((s, p) => s + p[2], 0) / 4;
+    const val = value != null ? Math.sqrt(Math.min(1, Math.abs(value) / vmax)) : 0;
+    quads.push({ d: `M${c.map((p) => `${sx(p).toFixed(1)},${sy(p).toFixed(1)}`).join("L")}Z`, depth, fill: mix(0.08 + 0.85 * val) });
+  };
+  if (freeQuads) for (let k = 0; k < freeQuads.length; k++) push(proj.slice(4 * k, 4 * k + 4), values?.[k]);
+  else
+    for (let i = 0; i < nc; i++)
+      for (let j = 0; j < ns; j++) push([idx(i, j), idx(i, j + 1), idx(i + 1, j + 1), idx(i + 1, j)].map((k) => proj[k]), values?.[i * ns + j]);
   quads.sort((p, q) => p.depth - q.depth);
 
   const onDown = (ev: PointerEvent) => {

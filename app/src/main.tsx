@@ -4,7 +4,8 @@ import "./styles.css";
 import { FixedWing, Multirotor, Vtol } from "./drawings";
 import { Lang, STRINGS, Strings, loadLang, saveLang } from "./i18n";
 import { AirfoilWorkspace } from "./airfoil";
-import { WingWorkspace } from "./wing";
+import { Row, WingWorkspace } from "./wing";
+import { PlaneWorkspace } from "./plane";
 
 type Vehicle = "fixed" | "multirotor" | "vtol";
 
@@ -58,7 +59,7 @@ type Tab = { key: Key; phase?: number };
 const FIXED_TABS: Tab[] = [
   { key: "airfoil" },
   { key: "navWing" },
-  { key: "navPlane", phase: 3 },
+  { key: "navPlane" },
   { key: "navPropulsion", phase: 5 },
   { key: "navPerformance", phase: 7 },
 ];
@@ -67,6 +68,10 @@ function ModuleShell({ t, vehicle, onBack }: { t: Strings; vehicle: Vehicle; onB
   const v = VEHICLES.find((x) => x.id === vehicle)!;
   const tabs = vehicle === "fixed" ? FIXED_TABS : [];
   const [active, setActive] = useState<Key>("airfoil");
+  const [wingRows, setWingRows] = useState<Row[]>([]);
+  // Uçak sekmesi ilk açılışta bağlanır, sonra durumu korunur
+  const [planeSeen, setPlaneSeen] = useState(false);
+  if (active === "navPlane" && !planeSeen) setPlaneSeen(true);
   return (
     <div class="module">
       <header>
@@ -88,7 +93,10 @@ function ModuleShell({ t, vehicle, onBack }: { t: Strings; vehicle: Vehicle; onB
             <AirfoilWorkspace t={t} />
           </div>
           <div class="tab-panel" hidden={active !== "navWing"}>
-            <WingWorkspace t={t} />
+            <WingWorkspace t={t} onRows={setWingRows} />
+          </div>
+          <div class="tab-panel" hidden={active !== "navPlane"}>
+            {planeSeen && wingRows.length > 1 && <PlaneWorkspace t={t} wingRows={wingRows} />}
           </div>
         </div>
       ) : (

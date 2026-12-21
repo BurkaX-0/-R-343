@@ -111,3 +111,10 @@ Her faz küçük görevlere bölünür → önce test → kod → doğrulama →
 - Planform sihirbazı (açıklık, kök veteri, sivrilme, ¼ veter ok açısı, dihedral, uç burulması)
 - CSV dışa aktarma, kanat JSON kaydet/aç
 - Açık: rüzgâr tüneli doğrulaması (NACA TR-460 / TP-3151 tabloları çıkarılamadı) — ölçülmüş veri gerekli; CY ≈ %8 sapma (iz yönü)
+
+### Faz 4 — tam uçak (başladı, 2026-12-21)
+- Çok yüzeyli VLM: kanat + yatay kuyruk + dikey kuyruk tek sistemde (kanat aşağı sapması dahil)
+- Dikey kuyruk–yatay kuyruk birleşimi: kök/uç kenarı ana yüzeyin orta çizgisine oturtulur (aksi hâlde sistem neredeyse tekil, sonuç ağa göre zıplıyordu)
+- Doğrulama (AeroSandbox 4.2.10 VLM): CL %0,15, CDi %2,7, CLα %0,1, nötr nokta MAC'ın %0,5'i, CYβ %0,2, Clβ %3,8, Cnβ %2,4
+- Denge açısı/CL/hız, statik pay, kararsızlık uyarıları; Uçak sekmesi
+- Sıradaki: kumanda yüzeyleri (irtifa dümeni ile denge), viskoz sürükleme, gövde, dinamik kararlılık modları
