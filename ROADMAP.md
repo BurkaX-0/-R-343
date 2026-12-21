@@ -42,7 +42,8 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 - [x] Kütüphane sağlamlık taraması (218 profil × α 0/4/8°, Re 1e6): ilk durumda %27'si en az bir açıda yakınsamıyordu
 - [x] Yedek strateji: laminer ayrılmada ters modlu ilk yürütme (Hk hedefi XFOIL MRCHUE gibi; ue bilinmeyen), yarılamalı adım, Newton'da δ* ve ue ayrı sınırları. Yalnızca varsayılan yol başarısızsa devreye girer (doğrulanmış durumlar değişmez)
 - [x] Sahte çözüm denetimi: iz başında testere dişi ue → yakınsamış sayılmaz. MH121 α 0–4°: Cl XFOIL'e ≤0.03, Cd %1 (α≤2°)
-- [ ] AÇIK (öncelikli): iz ue'si panel ortası değerlerinin ortalaması → dama tahtası modu serbest; iz düğümlerinde doğrusal kaynaklı hız hesabı gerekli (sahte dalların kök nedeni)
+- [x] Tarama (sahte çözüm denetimiyle): 218 profilin 68'inde en az bir sorunlu açı; 654 noktanın %21'i ya yakınsamıyor ya da sahte dal olarak reddediliyor. Önceki "58 profil" sayısı sahte çözümleri doğru saydığı için iyimserdi
+- [ ] AÇIK (öncelikli, sıradaki iş): iz ue'si panel ortası değerlerinin ortalaması → dama tahtası modu serbest; iz düğümlerinde doğrusal kaynaklı hız hesabı gerekli (sahte dalların kök nedeni)
 - [ ] AÇIK: S1223 (m=%8.7) hiçbir Re'de yakınsamıyor; FX 63-158 de. Geçiş hızla öne kayarken (MH121 α 2.5–3.5°) xtr XFOIL'den geride
 - [ ] Rüzgâr tüneli: Ladson TM-4074 (NACA 0012, Re 6e6, sargı kum şeridi) Cd −%3…−30, Cl +0.004…+0.14 (α↑); kaba şerit pürüzlülüğü modellenmiyor → temiz veri gerekli (E387 TM-4062)
 - [x] Viskoz analiz arayüzde: Re/Ncrit/zorlanmış geçiş/model, Re hesaplayıcı (kiriş-hız-irtifa), Cp viskoz+viskoz olmayan, sınır tabakası grafikleri (Cf, H, θ, δ*, ue), polar (Cl–α, Cl–Cd, Cm–α, Cl/Cd–α), çoklu polar, CSV
