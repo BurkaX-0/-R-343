@@ -16,6 +16,10 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# Çözücü çekirdeği hız için derlenir (boyut etkisi ~100 KB)
+[profile.release.package.gr-core]
+opt-level = 3
+
 # Viskoz doğrulama testleri optimizasyonsuz çok yavaş
 [profile.test]
 opt-level = 3

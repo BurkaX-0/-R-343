@@ -2,6 +2,7 @@
 //! Eksenler: x akış yönünde (geriye), y sağ kanat, z yukarı.
 
 pub mod dynamics;
+pub mod fuselage;
 pub mod llt;
 pub mod plane;
 pub mod polars;

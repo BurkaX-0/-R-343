@@ -6,6 +6,7 @@
 
 pub mod compressible;
 pub mod db;
+pub mod dxf;
 pub mod edit;
 pub mod io;
 pub mod naca;

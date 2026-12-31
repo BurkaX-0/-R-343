@@ -65,7 +65,7 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
   const clipId = useRef(`plotclip${++clipCounter}`).current;
   useEffect(() => {
     if (!ref.current) return;
-    const ro = new ResizeObserver((e) => setWidth(Math.max(200, e[0].contentRect.width)));
+    const ro = new ResizeObserver((e) => e[0].contentRect.width > 0 && setWidth(Math.max(200, e[0].contentRect.width)));
     ro.observe(ref.current);
     return () => ro.disconnect();
   }, []);
@@ -99,7 +99,7 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
   return (
     <div ref={ref} class="plot">
       {title && <p class="plot-title">{title}</p>}
-      <svg width={width} height={height} role="img" aria-label={yLabel && xLabel ? `${yLabel} – ${xLabel}` : undefined}>
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={yLabel && xLabel ? `${yLabel} – ${xLabel}` : undefined}>
         <g class="grid">
           {xt.map((v) => (
             <line key={`x${v}`} x1={X(v)} x2={X(v)} y1={m.t} y2={m.t + ph} class={v === 0 ? "zero" : undefined} />

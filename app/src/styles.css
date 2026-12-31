@@ -136,7 +136,7 @@ button { font: inherit; color: inherit; }
 }
 .settings h2 { font-size: var(--t1); margin: 0 0 12px; }
 .settings label { display: grid; gap: 4px; margin-bottom: 16px; color: var(--ink-2); }
-.settings select, .settings button {
+.settings select, .settings button:not(.link) {
   font: inherit; color: var(--ink); background: #fff;
   border: 1px solid var(--rule); border-radius: 2px; padding: 4px 8px;
 }
@@ -273,7 +273,9 @@ table.sections input { width: 100%; min-width: 0; font: inherit; padding: 3px 5p
 table.sections input:disabled { background: var(--film); color: var(--ink-2); }
 table.sections td:last-child { width: 1.5em; }
 .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 10px; }
-.readout.big.four { grid-template-columns: repeat(4, auto 1fr); gap: 4px 12px; margin: 0; }
+.readout.big.four { grid-template-columns: repeat(4, 1fr); grid-template-rows: auto auto; grid-auto-flow: column; gap: 2px 16px; margin: 0; }
+.readout.big.four dt { align-self: end; }
+.readout.big.four dd { text-align: left; white-space: nowrap; }
 .view3d { margin: 0; background: #fff; border: 1px solid var(--rule); }
 .view3d svg { display: block; cursor: grab; touch-action: none; }
 .view3d svg:active { cursor: grabbing; }
@@ -285,6 +287,49 @@ table.sections td:last-child { width: 1.5em; }
 .btnrow .filebtn { display: inline-block; }
 
 table.results { width: 100%; border-collapse: collapse; margin: 4px 0 8px; font-variant-numeric: tabular-nums; }
-table.results th, table.results td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--rule); font-weight: 400; white-space: nowrap; }
-table.results th { color: var(--ink-2); font-size: var(--t-1); }
+table.results th, table.results td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--rule); font-weight: 400; white-space: nowrap; }
+table.results th { color: var(--ink-2); font-size: var(--t-1); white-space: normal; vertical-align: bottom; }
 table.results th:first-child, table.results td:first-child { text-align: left; }
+
+/* ---- Proje çubuğu, son projeler ---- */
+.module header .spacer { flex: 1; }
+.module header > span { color: var(--ink-2); }
+.module header button:disabled { opacity: 0.45; cursor: default; }
+.project-name { font: inherit; font-weight: 600; color: var(--ink); background: transparent; border: 1px solid transparent; border-radius: 2px; padding: 3px 6px; min-width: 12ch; }
+.project-name:hover, .project-name:focus { border-color: var(--rule); background: #fff; }
+.recent ul { list-style: none; margin: 0 0 14px; padding: 0; border-top: 1px solid var(--rule); max-width: 760px; }
+.recent li { display: grid; grid-template-columns: 1fr 8em 13em auto; gap: 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--rule); color: var(--ink-2); }
+.recent li .link { margin: 0; font-size: var(--t0); text-align: left; }
+.recent .filebtn { display: inline-block; margin-top: 8px; }
+.settings .note { margin: -8px 0 14px; }
+.caution { color: var(--ink); border-left: 3px solid var(--test); padding-left: 8px; margin: 0; }
+.plots h3 { margin: 6px 0 0; font-size: var(--t1); }
+.plots > .error { margin: 0; }
+.field textarea { width: 100%; font: inherit; font-size: var(--t-1); font-variant-numeric: tabular-nums; border: 1px solid var(--rule); border-radius: 2px; padding: 4px 7px; resize: vertical; }
+.phases { margin: 0 0 8px; padding: 0 0 0 1.4em; }
+.phases li { padding: 6px 0 0; border-top: 1px solid var(--rule); }
+.phases li::marker { color: var(--ink-2); }
+.phase-head { display: grid; grid-template-columns: 1fr auto auto auto; gap: 4px; margin-bottom: 6px; }
+.phase-head select { font: inherit; background: #fff; border: 1px solid var(--rule); border-radius: 2px; padding: 4px 7px; min-width: 0; }
+.phase-head .plain { padding: 4px 8px; }
+.print-head { display: none; }
+
+@media print {
+  @page { size: A4; margin: 14mm; }
+  html, body, #app, .frame, .module, .module-body, .workspace, .plots, .inputs, .tab-panel { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
+  .tab-panel[hidden]:not([data-seen]), .status, .settings, .tabs, .module header, .btnrow, .filebtn, .plain, .primary, .link, .phase-head button, details:not([open]) { display: none !important; }
+  .print-head { display: block; border-bottom: 1px solid var(--ink); margin-bottom: 6mm; }
+  .print-head h1 { font-size: 18pt; margin: 0; }
+  .print-head p { margin: 1mm 0 3mm; color: var(--ink-2); }
+  .tab-panel { break-before: page; }
+  .tab-panel[data-first] { break-before: auto; }
+  .tab-panel::before { content: attr(data-title); display: block; font-size: 15pt; font-weight: 650; margin: 0 0 3mm; }
+  .inputs { border: 0; padding: 0; columns: 2; column-gap: 8mm; font-size: 8.5pt; }
+  .inputs section { break-inside: avoid; padding: 2mm 0; }
+  .inputs .field { margin-bottom: 1mm; }
+  .inputs input, .inputs select, .inputs textarea { border: 0 !important; padding: 0 !important; appearance: none; background: none !important; }
+  .plots { padding: 4mm 0 0; }
+  .plots > *, .plot, table.results tr { break-inside: avoid; }
+  .plot svg, .view3d svg { max-width: 100%; height: auto; }
+  .grid2 { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 4mm; }
+}

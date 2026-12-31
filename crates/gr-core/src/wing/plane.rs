@@ -96,6 +96,8 @@ pub struct Plane {
     controls: Vec<Control>,
     /// Kumanda başına, panel başına işaretli örtme oranı
     weights: Vec<Vec<f64>>,
+    /// Gövdenin (Munk) moment eğimleri: (ΔCmα, ΔCnβ) [1/rad]
+    pub body: (f64, f64),
 }
 
 #[derive(Debug, Clone)]
@@ -315,7 +317,7 @@ impl Plane {
                 scale(t, 1.0 / norm(t).max(1e-300))
             })
             .collect();
-        Some(Plane { surfaces, reference, x_ref, ring, ctrl, normal, area, te_flag, owner, patches, lu, tangent, controls: vec![], weights: vec![] })
+        Some(Plane { surfaces, reference, x_ref, ring, ctrl, normal, area, te_flag, owner, patches, lu, tangent, controls: vec![], weights: vec![], body: (0.0, 0.0) })
     }
 
     /// Kumanda yüzeyi ekler. AVL'deki gibi geometri değişmez, menteşenin
@@ -484,10 +486,10 @@ impl Plane {
             beta_deg,
             cl,
             cdi,
-            cm: surf_m.iter().sum::<f64>() / (q_s * r.mac),
+            cm: surf_m.iter().sum::<f64>() / (q_s * r.mac) + self.body.0 * a,
             cy: fside / q_s,
             c_roll: -mom[0] / (q_s * r.span),
-            cn: -mom[2] / (q_s * r.span),
+            cn: -mom[2] / (q_s * r.span) + self.body.1 * b,
             e: if cdi > 1e-12 { cl * cl / (PI * r.aspect_ratio * cdi) } else { f64::NAN },
             surface_cl: surf_l.iter().map(|v| v / q_s).collect(),
             surface_cm: surf_m.iter().map(|v| v / (q_s * r.mac)).collect(),
@@ -509,6 +511,30 @@ impl Plane {
             stalled += (q.cl > c.cl_max) as usize;
         }
         (d / self.reference.area, stalled)
+    }
+
+    /// Kritik kesit yöntemiyle kanat CL_max: ana kanatta ilk şeridin yerel
+    /// Cl_max'a ulaştığı uçak CL'si (α −2…25° arasında ikiye bölme).
+    pub fn cl_max_critical(&self, sets: &[super::polars::PolarSet], speed: f64, nu: f64) -> Option<(f64, f64)> {
+        let stalled = |al: f64| {
+            let r = self.solve(al, 0.0);
+            let over = r.strips.iter().filter(|q| q.surface == 0).any(|q| {
+                let st = self.surfaces[0].wing.station(q.s);
+                let re = (speed * q.chord / nu).max(1.0);
+                let c = super::polars::mix(sets[st.seg].at_cl(re, q.cl), sets[st.seg + 1].at_cl(re, q.cl), st.f);
+                q.cl > c.cl_max
+            });
+            (over, r.cl)
+        };
+        let (mut a, mut b) = (-2.0, 25.0);
+        if stalled(a).0 || !stalled(b).0 {
+            return None;
+        }
+        for _ in 0..14 {
+            let c = 0.5 * (a + b);
+            if stalled(c).0 { b = c } else { a = c }
+        }
+        Some((a, stalled(a).1))
     }
 
     /// Verilen CL'de Cm = 0: (α, sapma) [°]. Newton; `ctl`: denge kumandası.

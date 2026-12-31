@@ -1,6 +1,8 @@
 //! Arayüz komutları. Her komut JSON girdi alır, JSON çıktı verir.
 //! Tauri (`call`) ve geliştirme sunucusu (`/api/<komut>`) aynı `dispatch`'i kullanır.
 
+mod systems;
+
 use gr_core::airfoil::{
     io::{parse_dat, to_selig},
     naca::{naca_with, ThicknessMode},
@@ -162,8 +164,32 @@ struct InertiaArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct FuselageArgs {
+    length: f64,
+    width: f64,
+    height: f64,
+    #[serde(default = "one")]
+    roundness: f64,
+    #[serde(default = "default_laminar")]
+    laminar: f64,
+}
+
+fn default_laminar() -> f64 {
+    0.1
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PlaneArgs {
     surfaces: Vec<SurfaceArgs>,
+    #[serde(default)]
+    fuselage: Option<FuselageArgs>,
+    /// İniş takımı, anten vb. ek sürükleme alanı [m²]
+    #[serde(default)]
+    extra_cda: f64,
+    /// Girişim sürüklemesi: profil + gövde toplamının kesri
+    #[serde(default)]
+    interference: f64,
     #[serde(default)]
     controls: Vec<ControlArgs>,
     /// Uçuş hızı [m/s]: dümenle denge, Reynolds ve modlar için
@@ -260,22 +286,28 @@ fn polar_set(spec: &str, af: &Airfoil, res: &[f64], base: &ViscousOptions) -> Re
     use gr_core::wing::polars::{PolarSet, PolarTable};
     let alphas: Vec<f64> = (-6..=18).map(|a| a as f64).collect();
     let cache = POLAR_CACHE.get_or_init(Default::default);
-    let mut tabs = Vec::new();
-    for &re in res {
-        let key = format!("{spec}|{re:.0}|{:.2}|{:.3}|{:.2}", base.ncrit, base.cffac, base.mach);
-        let hit = cache.lock().unwrap().get(&key).cloned();
-        let t = match hit {
-            Some(t) => t,
-            None => {
-                let t = PolarTable::build(af, re, base, &alphas);
-                cache.lock().unwrap().insert(key, t.clone());
-                t
+    let key = |re: f64| format!("{spec}|{re:.0}|{:.2}|{:.3}|{:.2}", base.ncrit, base.cffac, base.mach);
+    // Eksik Re tabloları koşut hesaplanır
+    let missing: Vec<f64> = {
+        let c = cache.lock().unwrap();
+        res.iter().copied().filter(|&re| !c.contains_key(&key(re))).collect()
+    };
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    for part in missing.chunks(cores.max(1)) {
+        std::thread::scope(|s| {
+            for &re in part {
+                let (alphas, key) = (&alphas, &key);
+                s.spawn(move || {
+                    let t = PolarTable::build(af, re, base, alphas);
+                    cache.lock().unwrap().insert(key(re), t);
+                });
             }
-        };
-        if let Some(t) = t {
-            tabs.push(t);
-        }
+        });
     }
+    let tabs: Vec<PolarTable> = {
+        let c = cache.lock().unwrap();
+        res.iter().filter_map(|&re| c.get(&key(re)).cloned().flatten()).collect()
+    };
     PolarSet::new(tabs).ok_or_else(|| format!("no converged polar points for airfoil {spec}"))
 }
 
@@ -522,6 +554,28 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 }),
             })
         }
+        "prop" | "powertrain" | "copter" | "performance" | "mission" | "suggest" => systems::dispatch(cmd, input),
+        "export_dxf" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                name: String,
+                x: Vec<f64>,
+                y: Vec<f64>,
+                chord_mm: f64,
+                #[serde(default)]
+                polyline: bool,
+                /// "dxf" | "xyz" (SolidWorks: XYZ noktalarından eğri)
+                #[serde(default)]
+                format: String,
+            }
+            let a: A = args(input)?;
+            if !(a.chord_mm.is_finite() && a.chord_mm > 0.0 && a.chord_mm < 1e5) {
+                return Err("chord must be positive (mm)".into());
+            }
+            let f = Airfoil::new(&a.name, a.x, a.y).map_err(|e| e.to_string())?;
+            Ok(json!(if a.format == "xyz" { gr_core::airfoil::dxf::xyz(&f, a.chord_mm) } else { gr_core::airfoil::dxf::dxf(&f, a.chord_mm, a.polyline) }))
+        }
         "plane_solve" => {
             use gr_core::wing::dynamics;
             use gr_core::wing::plane::{Control, Kind, Plane, State, Surface};
@@ -618,7 +672,24 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                     sets.push(v);
                 }
             }
-            let drag = |r: &gr_core::wing::plane::PlaneResult| if a.viscous { let (d, n) = p.profile_drag(r, &sets, a.speed, nu); (Some(d), n) } else { (None, 0) };
+            if !(a.extra_cda.is_finite() && a.extra_cda >= 0.0 && (0.0..=1.0).contains(&a.interference)) {
+                return Err("extra drag area must be ≥ 0 and interference 0–1".into());
+            }
+            let mut cd_body = a.extra_cda / area;
+            let mut body = Value::Null;
+            if let Some(f) = &a.fuselage {
+                if ![f.length, f.width, f.height].iter().all(|v| v.is_finite() && *v > 0.0) || f.length < f.width.max(f.height) {
+                    return Err("fuselage length, width and height must be positive, length the largest".into());
+                }
+                let f = gr_core::wing::fuselage::Fuselage { length: f.length, width: f.width, height: f.height, roundness: f.roundness, laminar: f.laminar };
+                let cda = f.cda(a.speed, nu);
+                p.body = f.moment_slopes(area, p.reference.mac, p.reference.span);
+                cd_body += cda / area * (1.0 + a.interference);
+                body = json!({"cda": cda, "cd": cda / area, "wetted": f.wetted(), "formFactor": f.form_factor(), "cmAlpha": p.body.0, "cnBeta": p.body.1});
+            }
+            // CDv: profil + gövde + girişim + ek alanlar
+            let drag = |r: &gr_core::wing::plane::PlaneResult| if a.viscous { let (d, n) = p.profile_drag(r, &sets, a.speed, nu); (Some(d * (1.0 + a.interference) + cd_body), n) } else { (None, 0) };
+            let cl_max = if a.viscous { p.cl_max_critical(&sets[0], a.speed, nu) } else { None };
             let level_speed = |cl: f64| -> Value {
                 match a.mass {
                     Some(m) if m > 0.0 && cl > 1e-6 => json!((2.0 * m * 9.80665 / (rho * area * cl)).sqrt()),
@@ -749,7 +820,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 "points": points,
                 "stability": {"clAlpha": st.cl_alpha, "cmAlpha": st.cm_alpha, "xNp": st.x_np, "staticMargin": st.static_margin,
                     "cyBeta": st.cy_beta, "clBeta": st.cl_beta, "cnBeta": st.cn_beta},
-                "trim": trim, "level": level, "dynamics": dynamics_out, "controls": ctl,
+                "trim": trim, "fuselage": body, "clMax": cl_max.map(|c| json!({"alpha": c.0, "cl": c.1})), "level": level, "dynamics": dynamics_out, "controls": ctl,
                 "view": {"alpha": sa, "quads": quads},
                 "warnings": warnings,
             }))

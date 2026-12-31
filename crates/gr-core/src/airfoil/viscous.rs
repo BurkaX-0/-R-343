@@ -32,11 +32,15 @@ pub struct ViscousOptions {
     /// Serbest akım Mach sayısı (0 = sıkıştırılamaz). Kármán–Tsien + sıkıştırılabilir
     /// sınır tabakası kapanışları (XFOIL ile aynı model).
     pub mach: f64,
+    /// Polar taramasında bir yönde art arda bu kadar açı yakınsamazsa kalanlar
+    /// denenmez (0 = hepsi denenir). Kanat polar tabloları için: tutunma kaybı
+    /// ötesindeki umutsuz açılar sürenin çoğunu alıyordu.
+    pub give_up: usize,
 }
 
 impl ViscousOptions {
     pub fn new(re: f64) -> Self {
-        ViscousOptions { re, ncrit: 9.0, xtr_upper: 1.0, xtr_lower: 1.0, cffac: CFFAC_CALIBRATED, max_iter: 80, alt_strategy: false, mach: 0.0 }
+        ViscousOptions { re, ncrit: 9.0, xtr_upper: 1.0, xtr_lower: 1.0, cffac: CFFAC_CALIBRATED, max_iter: 80, alt_strategy: false, mach: 0.0, give_up: 0 }
     }
 }
 
@@ -84,6 +88,8 @@ pub struct ViscousState {
 pub enum ViscousError {
     Singular,
     Geometry,
+    /// Aynı yönde önceki açılar yakınsamadığı için denenmedi
+    NotAttempted,
 }
 
 impl From<SolveError> for ViscousError {
@@ -522,14 +528,20 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
     };
     let run = |order: Vec<usize>, seed: Option<(f64, ViscousState)>, out: &mut Vec<Option<Result<ViscousResult, ViscousError>>>| {
         let mut warm = seed;
+        let mut fails = 0;
         for q in order {
             let i = idx[q];
+            if opts.give_up > 0 && fails >= opts.give_up {
+                out[i] = Some(Err(ViscousError::NotAttempted));
+                continue;
+            }
             let r = solve_robust(alphas[i], warm.as_ref());
             if let Ok(v) = &r {
                 if v.converged {
                     warm = Some((alphas[i], v.state.clone()));
                 }
             }
+            fails = if matches!(&r, Ok(v) if v.converged) { 0 } else { fails + 1 };
             out[i] = Some(r);
         }
         warm

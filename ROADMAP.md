@@ -119,19 +119,19 @@ Her faz küçük görevlere bölünür → önce test → kod → doğrulama →
 - Denge açısı/CL/hız, statik pay, kararsızlık uyarıları; Uçak sekmesi
 - Sıradaki: kumanda yüzeyleri (irtifa dümeni ile denge), viskoz sürükleme, gövde, dinamik kararlılık modları
 
-### Kaldığımız yer (2026-12-21 gece)
-Bitti ve testli:
-- Kumanda yüzeyleri (irtifa dümeni, kanatçık, istikamet dümeni); etkinlik ince profil kuramıyla %1 içinde
-- Verilen hızda irtifa dümeniyle düz uçuş dengesi
-- Açısal hız türevleri: AeroSandbox ile %3 içinde (ortak referans x = 0)
-- Dinamik modlar: özdeğer çözücü Etkin 747 örneğiyle, fugoid Lanchester bağıntısıyla doğrulandı
-- Uçak sekmesi: bunların arayüzü, uçak kaydet/aç, CSV
+### 0.9.0 (2027-01-01)
+- [x] Profil sürüklemesi hatası: stall sonrası Cl dalgalanması (1.31/1.30/1.33) bütün Cl'leri 16°'nin Cd'sine kenetliyordu. CDv 0.034 → 0.013; regresyon testi var. Kanat sekmesi de aynı işlevi kullandığı için düzeldi
+- [x] Gövde: Götten form çarpanı, ıslak alan, Munk momenti; girişim ve ek sürükleme; kritik kesitle CL max
+- [x] İtki (Faz 5): QPROP biçimli pervane çözümü, UIUC ile kalibre iki pala ailesi; Drela motor modeli; ESC; batarya
+- [x] Multirotor (Faz 6), performans (Faz 7), quadplane görevi (Faz 8), DXF/XYZ, yazdır/PDF, proje dosyası, geri al/yinele, ABD birimleri (Faz 9)
+- [x] Taslak sürüm iş akışı ve tanıtım sayfası (`docs/`) (Faz 10)
 
-AÇIK HATA — ilk iş: Uçak sekmesindeki "Profil sürüklemesini ekle" fazla sürükleme veriyor.
-- Belirti: kanat tek başına CDv ≈ 0,034, α ile değişmiyor (beklenen ≈ 0,01); L/D 5,4 çıkıyor. Seçenek varsayılan olarak kapalı.
-- Kuyruktan değil, kanattan geliyor. 13 m/s, Re ≈ 1,4–2,7·10⁵, NACA 2412.
-- Şüpheli: `PolarTable::at_cl` Cl max'tan geriye monoton bölümü arıyor; düşük Re polarında bir kırık varsa altındaki her Cl o noktanın Cd'sine kenetleniyor. Kanat sekmesi de aynı işlevi kullanıyor, orada da denetlenmeli.
-- Araç: `cargo run --release -p gr-core --example drag_dbg` (polar tabloları)
-- Fugoid sönümü sürüklemeye bağlı: seçenek açıkken fugoid sonucu da güvenilmez.
+Kararlar (araştırma özetleri): pervane ölçüm veritabanı gömülmez, kullanıcı tablo yapıştırabilir; Peukert yok; enerji katsayısı 0.92 beş ölçülmüş uçuştan; ESC kısmi gaz kaybı 0.25·(1−d)² aynı uçuşlara göre seçildi (bağımsız kanıt değildir); 3B panel yöntemi ertelendi.
 
-Sonra: 02 numaralı ekran görüntüsünü yenile, sürükleme için regresyon testi, gövde, ardından Faz 5 (itki)
+Açık:
+- Kanat ve uçak için rüzgâr tüneli doğrulaması; bir motor + pervane test düzeneği ölçümü
+- Yalnız çap × hatveyle multirotor gücü −%22…+%11: %5 hedefinin dışında, durağan kalibrasyonla iyileşir
+- UIUC tabloları web aracından aktarıldı; özgün dosyalarla bir kez karşılaştırılmalı
+- DXF ezdxf denetiminden geçti, SolidWorks'te açılarak denenmedi
+- Ters profil tasarımı, 3B panel yöntemi, tilt-rotor
+- Depo sahibinde: lisans seçimi, GitHub Pages'i açma, sürümü yayımlama, kod imzalama sertifikası, güncelleyici imza anahtarı

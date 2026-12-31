@@ -1,0 +1,238 @@
+// Multirotor (ve VTOL kaldırma sistemi): askı, ileri uçuş, süre, uyarılar, parça önerisi.
+import { useState } from "preact/hooks";
+import { call } from "./api";
+import { Strings } from "./i18n";
+import { fieldValue, useDocVersion, useField } from "./project";
+import { Plot } from "./plot";
+import { Num, useQ } from "./unitsys";
+import { saveText } from "./files";
+import { parseNum } from "./wing";
+import { useSolve } from "./useSolve";
+import { BatteryInfo, BatteryInputs, batteryArgs, clock, driveArgs, DriveInputs, EnvInputs, envArgs, grams, MOTOR, MotorF, n, OpPoint, PROP, PropF, ThrottleTable, Warnings } from "./drive";
+
+interface Flight {
+  v: number;
+  tilt: number;
+  power: number;
+  time: number | null;
+  range: number | null;
+  op: OpPoint;
+}
+interface CopterRes {
+  hover: Flight | null;
+  full: OpPoint;
+  tw: number;
+  warnings: string[];
+  payload: number;
+  diskLoading: number;
+  forward: Flight[];
+  bestTime: Flight | null;
+  bestRange: Flight | null;
+  maxSpeed: number | null;
+  table: OpPoint[];
+  battery: BatteryInfo;
+}
+interface Hit {
+  diameter: number;
+  pitch: number;
+  kv: number;
+  tw: number;
+  time: number;
+  throttle: number;
+  current: number;
+}
+
+const need = (s: string) => {
+  const v = parseNum(s);
+  if (!Number.isFinite(v)) throw new Error("number");
+  return v;
+};
+const LAYOUT = { coaxial: false, spacing: "0.3", cda: "0.02" };
+export function copterArgs(vtol: boolean) {
+  const l = fieldValue("lift.layout", LAYOUT);
+  return { drive: driveArgs("lift"), battery: batteryArgs(), env: envArgs(), mass: need(fieldValue(vtol ? "plane.massText" : "copter.mass", vtol ? "1.5" : "1.6")), coaxial: l.coaxial, spacing: need(l.spacing), cda: need(l.cda) };
+}
+
+export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boolean; active: boolean }) {
+  const ver = useDocVersion();
+  const q = useQ();
+  const [mass, setMass] = useField(vtol ? "plane.massText" : "copter.mass", vtol ? "1.5" : "1.6");
+  const [lay, setLay] = useField("lift.layout", LAYOUT);
+  const [motor, setMotor] = useField<MotorF>("lift.motor", MOTOR.lift);
+  const [prop, setProp] = useField<PropF>("lift.prop", PROP.lift);
+  const [range, setRange] = useField("lift.search", { min: "8", max: "13", tw: "2" });
+  const [hits, setHits] = useState<Hit[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [sErr, setSErr] = useState<string | null>(null);
+  const { res, error, busy } = useSolve<CopterRes>("copter", () => copterArgs(vtol), [ver], active, t.invalidNumbers);
+  const search = async () => {
+    setSearching(true);
+    setSErr(null);
+    try {
+      setHits((await call<{ items: Hit[] }>("suggest", { copter: copterArgs(vtol), dMin: need(range.min), dMax: need(range.max), twMin: need(range.tw) })).items);
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      setSErr(m === "number" ? t.invalidNumbers : m);
+    } finally {
+      setSearching(false);
+    }
+  };
+  const f = res?.forward ?? [];
+  const V = f.map((p) => q.v("speed", p.v));
+  const tb = res?.table ?? [];
+  const csv = () => {
+    const l = ["speed_m/s,tilt_deg,battery_W,time_s,range_m,throttle,rpm,motor_A"];
+    for (const p of f) l.push([p.v, p.tilt, p.power, p.time ?? "", p.range ?? "", p.op.throttle, p.op.rpm, p.op.iMotor].join(","));
+    void saveText(l.join("\n"), "multirotor.csv", "text/csv");
+  };
+  return (
+    <div class="workspace">
+      <aside class="inputs wide">
+        <section>
+          <h3>{vtol ? t.liftSystem : t.airframe}</h3>
+          <div class="grid2f">
+            <Num label={t.takeoffMass} q="mass" value={mass} set={setMass} />
+            <Num label={t.dragArea} q="area" value={lay.cda} set={(v) => setLay({ ...lay, cda: v })} />
+          </div>
+          <label class="check">
+            <input type="checkbox" checked={lay.coaxial} onChange={(e) => setLay({ ...lay, coaxial: e.currentTarget.checked })} />
+            {t.coaxial}
+          </label>
+          {lay.coaxial && <Num label={t.spacing} value={lay.spacing} set={(v) => setLay({ ...lay, spacing: v })} />}
+          <p class="note">{vtol ? t.liftNote : t.massIncludes}</p>
+        </section>
+        <DriveInputs t={t} side="lift" countLabel={t.rotorCount} />
+        <BatteryInputs t={t} />
+        <EnvInputs t={t} />
+        <section>
+          <h3>{t.partFinder}</h3>
+          <div class="row3">
+            <Num label={t.dMin} unit="in" value={range.min} set={(v) => setRange({ ...range, min: v })} />
+            <Num label={t.dMax} unit="in" value={range.max} set={(v) => setRange({ ...range, max: v })} />
+            <Num label={t.twMin} value={range.tw} set={(v) => setRange({ ...range, tw: v })} />
+          </div>
+          <button class="primary" disabled={searching} onClick={search}>
+            {searching ? t.computing : t.findParts}
+          </button>
+          <p class="note">{t.partFinderNote}</p>
+          {sErr && <p class="error">{sErr}</p>}
+          {hits && hits.length === 0 && <p class="error">{t.noParts}</p>}
+          {hits && hits.length > 0 && (
+            <table class="results">
+              <thead>
+                <tr>
+                  <th>{t.propeller}</th>
+                  <th>Kv</th>
+                  <th>T/W</th>
+                  <th>{t.hoverTime}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {hits.slice(0, 8).map((h, k) => (
+                  <tr key={k}>
+                    <td>
+                      {+h.diameter.toFixed(1)}×{+h.pitch.toFixed(1)}
+                    </td>
+                    <td>{n(h.kv, 0)}</td>
+                    <td>{n(h.tw, 2)}</td>
+                    <td>{clock(h.time)}</td>
+                    <td>
+                      <button
+                        class="link"
+                        onClick={() => {
+                          const k2 = h.kv / parseNum(motor.kv);
+                          setProp({ ...prop, diameter: String(+h.diameter.toFixed(2)), pitch: String(h.pitch), calib: false, table: "", geometry: "" });
+                          // Aynı motorun farklı sarımı: Rm ∝ 1/Kv², I0 ∝ Kv
+                          setMotor({ ...motor, name: "", kv: n(h.kv, 0), rm: String(+(parseNum(motor.rm) / (k2 * k2)).toPrecision(4)), i0: String(+(parseNum(motor.i0) * k2).toPrecision(3)) });
+                        }}
+                      >
+                        {t.use}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      </aside>
+      <div class="plots">
+        {error && <p class="error">{error}</p>}
+        {busy && <p class="note">{t.computing}</p>}
+        {res && (
+          <>
+            <dl class="readout big four">
+              <dt>{t.hoverTime}</dt>
+              <dd>{clock(res.hover?.time)}</dd>
+              <dt>T/W</dt>
+              <dd>{n(res.tw, 2)}</dd>
+              <dt>{t.hoverThrottle}</dt>
+              <dd>{res.hover ? `${n(res.hover.op.throttle * 100, 0)} %` : "—"}</dd>
+              <dt>{t.hoverPower}</dt>
+              <dd>{res.hover ? `${n(res.hover.power, 0)} W` : "—"}</dd>
+            </dl>
+            <Warnings t={t} list={res.warnings} />
+            <div class="grid2">
+              <dl class="readout">
+                <dt>{t.maxThrust}</dt>
+                <dd>{n(grams(res.full.thrustTotal), 0)} g</dd>
+                <dt>{t.payloadTw2}</dt>
+                <dd>{q.f("mass", res.payload, 2)}</dd>
+                <dt>{t.fullCurrent}</dt>
+                <dd>
+                  {n(res.full.iMotor)} A / {n(res.full.iBatt)} A
+                </dd>
+                <dt>{t.batteryVoltage}</dt>
+                <dd>{n(res.full.vBatt, 1)} V</dd>
+                <dt>{t.diskLoading}</dt>
+                <dd>{n(res.diskLoading, 1)} kg/m²</dd>
+              </dl>
+              <dl class="readout">
+                {!vtol && (
+                  <>
+                    <dt>{t.bestTimeSpeed}</dt>
+                    <dd>
+                      {q.f("speed", res.bestTime?.v, 0)}, {clock(res.bestTime?.time)}
+                    </dd>
+                    <dt>{t.bestRangeSpeed}</dt>
+                    <dd>
+                      {q.f("speed", res.bestRange?.v, 0)}, {q.f("dist", (res.bestRange?.range ?? NaN) / 1000, 1)}
+                    </dd>
+                    <dt>{t.maxSpeed}</dt>
+                    <dd>{q.f("speed", res.maxSpeed, 0)}</dd>
+                  </>
+                )}
+                <dt>{t.motorTemp}</dt>
+                <dd>
+                  {q.f("temp", res.hover?.op.motorTemp, 0)} / {q.f("temp", res.full.motorTemp, 0)}
+                </dd>
+                <dt>{t.batteryEnergy}</dt>
+                <dd>{n(res.battery.energy, 0)} Wh</dd>
+              </dl>
+            </div>
+            <p class="note">{t.copterAccuracy}</p>
+            <div class="grid2">
+              {f.length > 1 && !vtol && (
+                <>
+                  <Plot title={t.powerVsSpeed} height={240} xLabel={`V [${q.u("speed")}]`} yLabel="P [W]" series={[{ x: V, y: f.map((p) => p.power) }]} />
+                  <Plot title={t.timeVsSpeed} height={240} xLabel={`V [${q.u("speed")}]`} yLabel="t [min]" series={[{ x: V, y: f.map((p) => (p.time ?? NaN) / 60) }]} />
+                  <Plot title={t.rangeVsSpeed} height={240} xLabel={`V [${q.u("speed")}]`} yLabel={`R [${q.u("dist")}]`} series={[{ x: V, y: f.map((p) => q.v("dist", (p.range ?? NaN) / 1000)) }]} />
+                  <Plot title={t.tiltVsSpeed} height={240} xLabel={`V [${q.u("speed")}]`} yLabel="θ [°]" series={[{ x: V, y: f.map((p) => p.tilt) }]} />
+                </>
+              )}
+              <Plot title={t.thrustVsThrottle} height={240} xLabel={`${t.throttle} [%]`} yLabel={`${t.thrustEach} [g]`} series={[{ x: tb.map((p) => p.throttle * 100), y: tb.map((p) => grams(p.thrust)), markers: true }]} />
+              <Plot title={t.gwVsThrust} height={240} xLabel={`${t.thrustEach} [g]`} yLabel="g/W" series={[{ x: tb.map((p) => grams(p.thrust)), y: tb.map((p) => p.gPerW ?? NaN), markers: true }]} />
+            </div>
+            <ThrottleTable t={t} rows={tb} />
+            <div class="btnrow">
+              <button class="plain" onClick={csv}>
+                {t.exportTable}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

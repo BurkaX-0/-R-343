@@ -1,0 +1,355 @@
+// İtki hattı, batarya ve ortam girişleri: İtki, Multirotor, Performans ve
+// Görev sekmelerinin ortak alanları. Değerler projede tutulur.
+import { useState } from "preact/hooks";
+import { Strings } from "./i18n";
+import { fieldValue, useField } from "./project";
+import { Num, useQ } from "./unitsys";
+import { parseNum } from "./wing";
+
+export interface MotorF {
+  name: string;
+  kv: string;
+  rm: string;
+  i0: string;
+  v0: string;
+  iMax: string;
+  mass: string;
+  gear: string;
+}
+export interface PropF {
+  diameter: string;
+  pitch: string;
+  blades: string;
+  family: "electric" | "slowfly";
+  width: string;
+  calib: boolean;
+  cRpm: string;
+  /** [g] */
+  cThrust: string;
+  cPower: string;
+  table: string;
+  geometry: string;
+}
+export interface BatteryF {
+  chemistry: "lipo" | "lihv" | "liion";
+  series: string;
+  parallel: string;
+  cellAh: string;
+  cRate: string;
+  rCell: string;
+  temp: string;
+}
+export interface EnvF {
+  altitude: string;
+  deltaT: string;
+  avionics: string;
+  reserve: string;
+}
+export type Side = "fwd" | "lift";
+
+export const MOTOR: Record<Side, MotorF> = {
+  fwd: { name: "", kv: "900", rm: "80", i0: "0.7", v0: "10", iMax: "35", mass: "90", gear: "1" },
+  lift: { name: "", kv: "900", rm: "95", i0: "0.6", v0: "10", iMax: "25", mass: "60", gear: "1" },
+};
+export const PROP: Record<Side, PropF> = {
+  fwd: { diameter: "11", pitch: "5.5", blades: "2", family: "electric", width: "1", calib: false, cRpm: "", cThrust: "", cPower: "", table: "", geometry: "" },
+  lift: { diameter: "10", pitch: "4.5", blades: "2", family: "slowfly", width: "1", calib: false, cRpm: "", cThrust: "", cPower: "", table: "", geometry: "" },
+};
+const ESC = { a: "40", r: "" };
+const COUNT: Record<Side, string> = { fwd: "1", lift: "4" };
+const BATTERY: BatteryF = { chemistry: "lipo", series: "3", parallel: "1", cellAh: "5", cRate: "45", rCell: "", temp: "25" };
+const ENV: EnvF = { altitude: "0", deltaT: "0", avionics: "5", reserve: "20" };
+
+const opt = (s: string) => (s.trim() === "" ? undefined : parseNum(s));
+const need = (s: string) => {
+  const v = parseNum(s);
+  if (!Number.isFinite(v)) throw new Error("number");
+  return v;
+};
+
+/** Alanlardan API girdisi; geçersiz sayı varsa hata fırlatır */
+export function driveArgs(side: Side) {
+  const m = fieldValue(`${side}.motor`, MOTOR[side]);
+  const p = fieldValue(`${side}.prop`, PROP[side]);
+  const e = fieldValue(`${side}.esc`, ESC);
+  return {
+    motor: { kv: need(m.kv), rm: need(m.rm), i0: need(m.i0), v0: need(m.v0), iMax: opt(m.iMax) ?? 0, mass: need(m.mass), gear: need(m.gear) },
+    prop: {
+      diameter: need(p.diameter),
+      pitch: need(p.pitch),
+      blades: Math.round(need(p.blades)),
+      family: p.family,
+      width: need(p.width),
+      table: p.table,
+      geometry: p.geometry,
+      calib: p.calib && opt(p.cRpm) && opt(p.cThrust) ? { rpm: need(p.cRpm), thrust: need(p.cThrust) * 0.00980665, power: opt(p.cPower) ?? 0 } : undefined,
+    },
+    escA: need(e.a),
+    escR: opt(e.r),
+    count: Math.round(need(fieldValue(`${side}.count`, COUNT[side]))),
+  };
+}
+export function batteryArgs() {
+  const b = fieldValue("bat", BATTERY);
+  return { chemistry: b.chemistry, series: Math.round(need(b.series)), parallel: Math.round(need(b.parallel)), cellAh: need(b.cellAh), cRate: need(b.cRate), rCell: opt(b.rCell), temp: need(b.temp) };
+}
+export function envArgs() {
+  const e = fieldValue("env", ENV);
+  return { altitude: need(e.altitude), deltaT: need(e.deltaT), avionics: need(e.avionics), reserve: need(e.reserve) / 100 };
+}
+
+// Kullanıcının kendi motorları (bu bilgisayarda). Hazır iki kayıt üreticinin
+// yayımladığı MN3508 değerleridir (store.tmotor.com, id=354).
+const LIB = "gr343.motors";
+const BUILTIN: MotorF[] = [
+  { name: "T-Motor MN3508 KV380", kv: "380", rm: "205", i0: "0.4", v0: "10", iMax: "", mass: "82", gear: "1" },
+  { name: "T-Motor MN3508 KV700", kv: "700", rm: "72", i0: "0.5", v0: "10", iMax: "", mass: "82", gear: "1" },
+];
+function library(): MotorF[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(LIB) ?? "[]");
+    return Array.isArray(v) ? v.filter((m) => m && typeof m.name === "string" && typeof m.kv === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function DriveInputs({ t, side, countLabel }: { t: Strings; side: Side; countLabel: string }) {
+  const [m, setM] = useField<MotorF>(`${side}.motor`, MOTOR[side]);
+  const [p, setP] = useField<PropF>(`${side}.prop`, PROP[side]);
+  const [esc, setEsc] = useField(`${side}.esc`, ESC);
+  const [count, setCount] = useField(`${side}.count`, COUNT[side]);
+  const [lib, setLib] = useState(library);
+  const M = (k: keyof MotorF, label: string, unit = "", optional = false) => <Num label={label} unit={unit} value={m[k]} optional={optional} placeholder={optional ? t.unknown : undefined} set={(v) => setM({ ...m, [k]: v })} />;
+  const P = (k: "diameter" | "pitch" | "blades" | "width" | "cRpm" | "cThrust" | "cPower", label: string, unit = "", optional = false) => <Num label={label} unit={unit} value={p[k]} optional={optional} set={(v) => setP({ ...p, [k]: v })} />;
+  const store = (list: MotorF[]) => {
+    setLib(list);
+    try {
+      localStorage.setItem(LIB, JSON.stringify(list));
+    } catch {
+      /* depolama kapalı */
+    }
+  };
+  const all = [...lib, ...BUILTIN];
+  return (
+    <>
+      <section>
+        <h3>{t.propeller}</h3>
+        <div class="grid2f">
+          {P("diameter", t.diameter, "in")}
+          {P("pitch", t.pitch, "in")}
+          {P("blades", t.bladeCount)}
+          <label class="field">
+            <span>{t.bladeFamily}</span>
+            <select value={p.family} onChange={(e) => setP({ ...p, family: e.currentTarget.value as PropF["family"] })}>
+              <option value="electric">{t.familyElectric}</option>
+              <option value="slowfly">{t.familySlow}</option>
+            </select>
+          </label>
+          <Num label={countLabel} value={count} set={setCount} />
+          {P("width", t.bladeWidth)}
+        </div>
+        <details class="edit">
+          <summary>{t.propMeasured}</summary>
+          <label class="check">
+            <input type="checkbox" checked={p.calib} onChange={(e) => setP({ ...p, calib: e.currentTarget.checked })} />
+            {t.propCalib}
+          </label>
+          {p.calib && (
+            <div class="row3">
+              {P("cRpm", t.rpm)}
+              {P("cThrust", t.thrust, "g")}
+              {P("cPower", t.shaftPower, "W", true)}
+            </div>
+          )}
+          <label class="field">
+            <span>{t.propTable}</span>
+            <textarea rows={4} value={p.table} placeholder={"J  CT  CP\n0.0  0.098  0.037"} onInput={(e) => setP({ ...p, table: e.currentTarget.value })} />
+          </label>
+          <label class="field">
+            <span>{t.propGeometry}</span>
+            <textarea rows={4} value={p.geometry} placeholder={"r/R  c/R  β°\n0.15  0.13  32.8"} onInput={(e) => setP({ ...p, geometry: e.currentTarget.value })} />
+          </label>
+          <p class="note">{t.propMeasuredNote}</p>
+        </details>
+      </section>
+      <section>
+        <h3>{t.motor}</h3>
+        <label class="field">
+          <span>{t.motorLibrary}</span>
+          <select
+            value=""
+            onChange={(e) => {
+              const f = all[Number(e.currentTarget.value)];
+              if (f) setM(f);
+              e.currentTarget.value = "";
+            }}
+          >
+            <option value="">{t.chooseMotor}</option>
+            {all.map((q, i) => (
+              <option key={i} value={i}>
+                {q.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div class="grid2f">
+          <label class="field">
+            <span>{t.name}</span>
+            <input value={m.name} onInput={(e) => setM({ ...m, name: e.currentTarget.value })} />
+          </label>
+          {M("kv", "Kv", "rpm/V")}
+          {M("rm", t.motorR, "mΩ")}
+          {M("i0", t.noLoadI, "A")}
+          {M("v0", t.noLoadV, "V")}
+          {M("iMax", t.iLimit, "A", true)}
+          {M("mass", t.mass, "g")}
+          {M("gear", t.gearRatio)}
+          <Num label={t.escLimit} unit="A" value={esc.a} set={(v) => setEsc({ ...esc, a: v })} />
+          <Num label={t.escR} unit="mΩ" value={esc.r} optional placeholder={t.auto} set={(v) => setEsc({ ...esc, r: v })} />
+        </div>
+        <div class="btnrow">
+          <button class="plain" disabled={!m.name.trim()} onClick={() => store([m, ...lib.filter((q) => q.name !== m.name)])}>
+            {t.saveMotor}
+          </button>
+          {lib.some((q) => q.name === m.name) && (
+            <button class="plain" onClick={() => store(lib.filter((q) => q.name !== m.name))}>
+              {t.deleteMotor}
+            </button>
+          )}
+        </div>
+      </section>
+    </>
+  );
+}
+
+export function BatteryInputs({ t }: { t: Strings }) {
+  const [b, setB] = useField<BatteryF>("bat", BATTERY);
+  const B = (k: "series" | "parallel" | "cellAh" | "cRate" | "rCell", label: string, unit = "", optional = false) => <Num label={label} unit={unit} value={b[k]} optional={optional} placeholder={optional ? t.auto : undefined} set={(v) => setB({ ...b, [k]: v })} />;
+  return (
+    <section>
+      <h3>{t.battery}</h3>
+      <div class="grid2f">
+        <label class="field">
+          <span>{t.chemistry}</span>
+          <select value={b.chemistry} onChange={(e) => setB({ ...b, chemistry: e.currentTarget.value as BatteryF["chemistry"] })}>
+            <option value="lipo">LiPo</option>
+            <option value="lihv">LiHV</option>
+            <option value="liion">Li-ion</option>
+          </select>
+        </label>
+        {B("cellAh", t.cellCapacity, "Ah")}
+        {B("series", t.series, "S")}
+        {B("parallel", t.parallel, "P")}
+        {B("cRate", t.cRating, "C")}
+        {B("rCell", t.cellR, "mΩ", true)}
+        <Num label={t.batteryTemp} q="temp" value={b.temp} set={(v) => setB({ ...b, temp: v })} />
+      </div>
+    </section>
+  );
+}
+
+export function EnvInputs({ t }: { t: Strings }) {
+  const [e, setE] = useField<EnvF>("env", ENV);
+  return (
+    <section>
+      <h3>{t.conditions}</h3>
+      <div class="grid2f">
+        <Num label={t.altitude} q="alt" value={e.altitude} set={(v) => setE({ ...e, altitude: v })} />
+        <Num label={t.isaOffset} unit="K" value={e.deltaT} set={(v) => setE({ ...e, deltaT: v })} />
+        <Num label={t.avionics} unit="W" value={e.avionics} set={(v) => setE({ ...e, avionics: v })} />
+        <Num label={t.reserve} unit="%" value={e.reserve} set={(v) => setE({ ...e, reserve: v })} />
+      </div>
+    </section>
+  );
+}
+
+export interface OpPoint {
+  rpm: number;
+  throttle: number;
+  thrust: number;
+  thrustTotal: number;
+  prop: { eta: number; stalled: number; tipMach: number; ct: number; cp: number };
+  iMotor: number;
+  vMotor: number;
+  pElec: number;
+  pShaft: number;
+  etaMotor: number;
+  escLoss: number;
+  pBattTotal: number;
+  iBatt: number;
+  vBatt: number;
+  motorTemp: number;
+  gPerW: number | null;
+}
+export interface BatteryInfo {
+  energy: number;
+  usable: number;
+  capacity: number;
+  resistance: number;
+  rCell: number;
+  vFull: number;
+  iMax: number;
+  ocv: [number, number][];
+}
+
+export const n = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d).replace("-", "−"));
+export const clock = (s: number | null | undefined) => {
+  if (s == null || !Number.isFinite(s)) return "—";
+  const m = Math.floor(s / 60);
+  return m >= 100 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m}:${String(Math.floor(s % 60)).padStart(2, "0")} min`;
+};
+export const grams = (N: number) => N / 0.00980665;
+
+export function Warnings({ t, list }: { t: Strings; list: string[] }) {
+  return (
+    <>
+      {list.map((w) => (
+        <p key={w} class={/near|marginal|cutoff|hot/.test(w) ? "caution" : "error"}>
+          {(t as unknown as Record<string, string>)[`w_${w}`] ?? w}
+        </p>
+      ))}
+    </>
+  );
+}
+
+/** Gaz–itki–akım çizelgesi */
+export function ThrottleTable({ t, rows }: { t: Strings; rows: OpPoint[] }) {
+  const q = useQ();
+  return (
+    <div class="table-wrap">
+      <table class="results">
+        <thead>
+          <tr>
+            <th>{t.throttle}</th>
+            <th>{t.rpm}</th>
+            <th>{t.thrustEach} [g]</th>
+            <th>{t.motorCurrent} [A]</th>
+            <th>{t.inputPower} [W]</th>
+            <th>g/W</th>
+            <th>{t.motorEff}</th>
+            <th>
+              {t.motorTemp} [{q.u("temp")}]
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows
+            .filter((_, k) => k % 2 === 0 || k === rows.length - 1)
+            .map((r, k) => (
+              <tr key={k}>
+                <td>{n(r.throttle * 100, 0)} %</td>
+                <td>{n(r.rpm, 0)}</td>
+                <td>{n(grams(r.thrust), 0)}</td>
+                <td>{n(r.iMotor)}</td>
+                <td>{n(r.pElec + r.escLoss, 0)}</td>
+                <td>{n(r.gPerW)}</td>
+                <td>{n(r.etaMotor * 100, 0)} %</td>
+                <td>{n(q.v("temp", r.motorTemp), 0)}</td>
+              </tr>
+            ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

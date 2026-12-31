@@ -1,5 +1,7 @@
 // Kanat çalışma alanı: bölüm tablosu, planform ve 3D görünüm, VLM sonuçları.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { useField } from "./project";
+import { saveText } from "./files";
 import { call } from "./api";
 import { Plot, Series } from "./plot";
 import { View3D } from "./view3d";
@@ -66,24 +68,24 @@ export const airfoilSpec = (s: string) => {
 };
 
 export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; setRows: (v: Row[] | ((r: Row[]) => Row[])) => void }) {
-  const [nc, setNc] = useState(16);
-  const [nHalf, setNHalf] = useState(20);
-  const [aFrom, setAFrom] = useState(-4);
-  const [aTo, setATo] = useState(12);
-  const [aStep, setAStep] = useState(2);
-  const [spanAlpha, setSpanAlpha] = useState(4);
-  const [method, setMethod] = useState<Method>("vlm");
-  const [speed, setSpeed] = useState(20);
-  const [altitude, setAltitude] = useState(0);
-  const [ncrit, setNcrit] = useState(9);
-  const [xfoilMode, setXfoilMode] = useState(false);
-  const [beta, setBeta] = useState(0);
-  const [groundOn, setGroundOn] = useState(false);
-  const [groundH, setGroundH] = useState(0.3);
-  const [massText, setMassText] = useState("");
-  const [xRefText, setXRefText] = useState("");
+  const [nc, setNc] = useField("wing.nc", 16);
+  const [nHalf, setNHalf] = useField("wing.nHalf", 20);
+  const [aFrom, setAFrom] = useField("wing.aFrom", -4);
+  const [aTo, setATo] = useField("wing.aTo", 12);
+  const [aStep, setAStep] = useField("wing.aStep", 2);
+  const [spanAlpha, setSpanAlpha] = useField("wing.spanAlpha", 4);
+  const [method, setMethod] = useField<Method>("wing.method", "vlm");
+  const [speed, setSpeed] = useField("wing.speed", 20);
+  const [altitude, setAltitude] = useField("wing.altitude", 0);
+  const [ncrit, setNcrit] = useField("wing.ncrit", 9);
+  const [xfoilMode, setXfoilMode] = useField("wing.xfoilMode", false);
+  const [beta, setBeta] = useField("wing.beta", 0);
+  const [groundOn, setGroundOn] = useField("wing.groundOn", false);
+  const [groundH, setGroundH] = useField("wing.groundH", 0.3);
+  const [massText, setMassText] = useField("wing.massText", "");
+  const [xRefText, setXRefText] = useField("wing.xRefText", "");
   const [showWizard, setShowWizard] = useState(false);
-  const [wiz, setWiz] = useState({ span: "2", root: "0.30", taper: "0.6", sweep: "0", dihedral: "3", twist: "-2", rootFoil: "2412", tipFoil: "2412" });
+  const [wiz, setWiz] = useField("wing.wiz", { span: "2", root: "0.30", taper: "0.6", sweep: "0", dihedral: "3", twist: "-2", rootFoil: "2412", tipFoil: "2412" });
   const [res, setRes] = useState<WingResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -151,13 +153,7 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
   };
 
   // ---- dışa aktarma / kaydetme ----
-  const download = (text: string, name: string, type = "text/plain") => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type }));
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
+  const download = (text: string, name: string, type = "text/plain") => void saveText(text, name, type);
   const exportCsv = () => {
     if (!res) return;
     const head = ["alpha", "CL", "CDi", "CDv", "CD", "Cm", "e", "CY", "Cl_roll", "Cn", "x_cp", "V_level", "converged", "stalled_stations"];

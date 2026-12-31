@@ -1,5 +1,8 @@
 // Profil çalışma alanı: geometri, viskoz olmayan / viskoz analiz, polarlar.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useField } from "./project";
+import { Num } from "./unitsys";
+import { saveText } from "./files";
 import { AirfoilData, InviscidResult, PolarPoint, ViscousResult, call } from "./api";
 import { Plot, Series } from "./plot";
 import { Strings } from "./i18n";
@@ -54,49 +57,49 @@ interface StoredPolar {
 
 export function AirfoilWorkspace({ t }: { t: Strings }) {
   // ---- geometri ----
-  const [designation, setDesignation] = useState("2412");
-  const [vertical, setVertical] = useState(false);
-  const [closedTe, setClosedTe] = useState(false);
-  const [panels, setPanels] = useState(160);
-  const [fileText, setFileText] = useState<string | null>(null);
-  const [source, setSource] = useState<Source>("naca");
+  const [designation, setDesignation] = useField("airfoil.designation", "2412");
+  const [vertical, setVertical] = useField("airfoil.vertical", false);
+  const [closedTe, setClosedTe] = useField("airfoil.closedTe", false);
+  const [panels, setPanels] = useField("airfoil.panels", 160);
+  const [fileText, setFileText] = useField<string | null>("airfoil.fileText", null);
+  const [source, setSource] = useField<Source>("airfoil.source", "naca");
   const [libQuery, setLibQuery] = useState("");
   const [libTMin, setLibTMin] = useState("");
   const [libTMax, setLibTMax] = useState("");
   const [libHits, setLibHits] = useState<{ total: number; items: LibItem[] }>({ total: 0, items: [] });
-  const [libId, setLibId] = useState("e387");
+  const [libId, setLibId] = useField("airfoil.libId", "e387");
   const [baseFoil, setBaseFoil] = useState<AirfoilData | null>(null);
   const [foil, setFoil] = useState<AirfoilData | null>(null);
   // ---- geometri düzenleme (boş alan = değiştirme) ----
-  const [editT, setEditT] = useState("");
-  const [editM, setEditM] = useState("");
-  const [flapDeg, setFlapDeg] = useState("");
-  const [hingeX, setHingeX] = useState("0.75");
+  const [editT, setEditT] = useField("airfoil.editT", "");
+  const [editM, setEditM] = useField("airfoil.editM", "");
+  const [flapDeg, setFlapDeg] = useField("airfoil.flapDeg", "");
+  const [hingeX, setHingeX] = useField("airfoil.hingeX", "0.75");
   // ---- analiz ----
-  const [mode, setMode] = useState<Mode>("viscous");
+  const [mode, setMode] = useField<Mode>("airfoil.mode", "viscous");
   const [view, setView] = useState<View>("point");
-  const [alpha, setAlpha] = useState(4);
-  const [reText, setReText] = useState("1e6");
-  const [ncrit, setNcrit] = useState(9);
-  const [xtrU, setXtrU] = useState(1);
-  const [xtrL, setXtrL] = useState(1);
-  const [xfoilMode, setXfoilMode] = useState(false);
+  const [alpha, setAlpha] = useField("airfoil.alpha", 4);
+  const [reText, setReText] = useField("airfoil.reText", "1e6");
+  const [ncrit, setNcrit] = useField("airfoil.ncrit", 9);
+  const [xtrU, setXtrU] = useField("airfoil.xtrU", 1);
+  const [xtrL, setXtrL] = useField("airfoil.xtrL", 1);
+  const [xfoilMode, setXfoilMode] = useField("airfoil.xfoilMode", false);
   const [inv, setInv] = useState<InviscidResult | null>(null);
   const [visc, setVisc] = useState<ViscousResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [blQty, setBlQty] = useState<BlQty>("cf");
   // ---- Re hesaplayıcı ----
   const [showReCalc, setShowReCalc] = useState(false);
-  const [chord, setChord] = useState(0.25);
-  const [speed, setSpeed] = useState(15);
-  const [altitude, setAltitude] = useState(0);
+  const [chord, setChord] = useField("airfoil.chord", 0.25);
+  const [speed, setSpeed] = useField("airfoil.speed", 15);
+  const [altitude, setAltitude] = useField("airfoil.altitude", 0);
   const [reCalc, setReCalc] = useState<number | null>(null);
   const [machCalc, setMachCalc] = useState<number | null>(null);
-  const [machText, setMachText] = useState("0");
+  const [machText, setMachText] = useField("airfoil.machText", "0");
   // ---- polar ----
-  const [aFrom, setAFrom] = useState(-4);
-  const [aTo, setATo] = useState(12);
-  const [aStep, setAStep] = useState(1);
+  const [aFrom, setAFrom] = useField("airfoil.aFrom", -4);
+  const [aTo, setATo] = useField("airfoil.aTo", 12);
+  const [aStep, setAStep] = useField("airfoil.aStep", 1);
   const [polars, setPolars] = useState<StoredPolar[]>([]);
   const [polarBusy, setPolarBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -206,18 +209,23 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     }
   };
 
-  const download = (text: string, name: string) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
+  const download = (text: string, name: string, type = "text/plain") => void saveText(text, name, type);
   const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]+/g, "_");
 
   const exportDat = async () => {
     if (!foil) return;
     download(await call<string>("export_dat", { name: foil.name, x: foil.x, y: foil.y }), `${safe(foil.name)}.dat`);
+  };
+
+  const [cadChord, setCadChord] = useField("airfoil.cadChord", "250");
+  const exportCad = async (format: "dxf" | "xyz") => {
+    if (!foil) return;
+    try {
+      const c = Number(cadChord.replace(",", "."));
+      download(await call<string>("export_dxf", { name: foil.name, x: foil.x, y: foil.y, chordMm: c, format }), `${safe(foil.name)}_${c}mm.${format === "dxf" ? "dxf" : "txt"}`);
+    } catch (e) {
+      setError(String(e));
+    }
   };
 
   const conditions = (r: number = re) => `Re = ${fmtRe(r)}${machValid && mach > 0 ? `, M = ${num(mach, 2)}` : ""}, Ncrit = ${ncrit}${xfoilMode ? ", XFOIL" : ""}`;
@@ -435,6 +443,19 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
               <button class="plain" onClick={exportDat}>
                 {t.exportDat}
               </button>
+              <details class="edit">
+                <summary>{t.exportDxf}</summary>
+                <Num label={t.dxfChord} unit="mm" value={cadChord} set={setCadChord} />
+                <div class="btnrow">
+                  <button class="plain" onClick={() => void exportCad("dxf")}>
+                    {t.exportDxf}
+                  </button>
+                  <button class="plain" onClick={() => void exportCad("xyz")}>
+                    {t.exportXyz}
+                  </button>
+                </div>
+                <p class="note">{t.dxfNote}</p>
+              </details>
             </>
           )}
         </section>

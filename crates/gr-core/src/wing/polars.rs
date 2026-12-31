@@ -43,7 +43,7 @@ impl PolarTable {
     /// Yakınsamış noktalardan tablo (en az 3 nokta gerekir).
     pub fn build(af: &Airfoil, re: f64, base: &ViscousOptions, alphas: &[f64]) -> Option<PolarTable> {
         let foil = af.normalized().repanel(160);
-        let opts = ViscousOptions { re, ..base.clone() };
+        let opts = ViscousOptions { re, give_up: 2, ..base.clone() };
         let mut t = PolarTable { re, alpha: vec![], cl: vec![], cd: vec![], cm: vec![] };
         for (a, r) in alphas.iter().zip(solve_polar(&foil, alphas, &opts)) {
             if let Ok(r) = r {
@@ -65,8 +65,23 @@ impl PolarTable {
         PolarTable { re, alpha: p.iter().map(|q| q.0).collect(), cl: p.iter().map(|q| q.1).collect(), cd: p.iter().map(|q| q.2).collect(), cm: p.iter().map(|q| q.3).collect() }
     }
 
+    /// Tutunma kaybı noktası: α'nın 0'a en yakın olduğu noktadan yukarı
+    /// giderken, sonrasında %5'ten fazla aşılmayan ilk yerel Cl tepesi. Stall
+    /// sonrası küçük dalgalanma (1.31, 1.30, 1.33) tepeyi ileri taşımaz;
+    /// düşük Re'de kabarcık kaynaklı çukurlar da stall sayılmaz.
     fn i_max(&self) -> usize {
-        (0..self.cl.len()).max_by(|&a, &b| self.cl[a].total_cmp(&self.cl[b])).unwrap()
+        let n = self.cl.len();
+        let i0 = self.i_zero();
+        (i0..n)
+            .find(|&i| {
+                let later = self.cl[i + 1..].iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                (i + 1 == n || self.cl[i + 1] <= self.cl[i]) && later <= self.cl[i] + 0.05 * self.cl[i].abs()
+            })
+            .unwrap_or(n - 1)
+    }
+
+    fn i_zero(&self) -> usize {
+        (0..self.alpha.len()).min_by(|&a, &b| self.alpha[a].abs().total_cmp(&self.alpha[b].abs())).unwrap()
     }
 
     pub fn at_alpha(&self, a: f64) -> Coef {
@@ -89,12 +104,23 @@ impl PolarTable {
     /// Stall öncesi dalda (Cl_max'a kadar, Cl artan) Cl'ye göre Cd ve Cm.
     pub fn at_cl(&self, cl: f64) -> Coef {
         let im = self.i_max();
-        // Cl_max'tan geriye doğru Cl azalırken monoton kalan kısım
-        let mut i0 = im;
-        while i0 > 0 && self.cl[i0 - 1] < self.cl[i0] {
-            i0 -= 1;
+        // Kullanılan dal: α ≈ 0'dan iki yana, Cl'yi kesin artıran noktalar
+        // (yerel kırık atlanır; dal bütün kalır)
+        let z = self.i_zero().min(im);
+        let mut k = vec![z];
+        for i in (0..z).rev() {
+            if self.cl[i] < self.cl[*k.last().unwrap()] {
+                k.push(i);
+            }
         }
-        let (xs, ds, ms) = (&self.cl[i0..=im], &self.cd[i0..=im], &self.cm[i0..=im]);
+        k.reverse();
+        for i in z + 1..=im {
+            if self.cl[i] > self.cl[*k.last().unwrap()] {
+                k.push(i);
+            }
+        }
+        let pick = |v: &[f64]| k.iter().map(|&i| v[i]).collect::<Vec<f64>>();
+        let (xs, ds, ms) = (&pick(&self.cl)[..], &pick(&self.cd)[..], &pick(&self.cm)[..]);
         let (cd, c1) = lerp(xs, ds, cl);
         let (cm, _) = lerp(xs, ms, cl);
         Coef { cl, cd, cm, cl_max: self.cl[im], clipped: c1 && cl < xs[0], stalled: cl > self.cl[im] }
@@ -163,6 +189,21 @@ pub fn mix(a: Coef, b: Coef, w: f64) -> Coef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NACA 2412, Re 2.7e5: stall sonrası 1.31/1.30/1.33 dalgalanması eskiden
+    /// bütün Cl'leri 16°'nin Cd'sine (0.073) kenetliyordu.
+    #[test]
+    fn post_stall_wiggle_does_not_hijack_drag_branch() {
+        let p = [(-2.0, 0.02, 0.0094), (0.0, 0.24, 0.0083), (2.0, 0.52, 0.0090), (4.0, 0.71, 0.0103), (8.0, 1.04, 0.0167), (12.0, 1.24, 0.0337), (14.0, 1.31, 0.0472), (15.0, 1.308, 0.0585), (16.0, 1.30, 0.0728), (17.0, 1.33, 0.0801), (18.0, 1.25, 0.1078)];
+        let t = PolarTable::from_points(2.7e5, &p.map(|(a, l, d)| (a, l, d, -0.05)));
+        let c = t.at_cl(0.4);
+        assert!(c.cd > 0.008 && c.cd < 0.0092 && !c.clipped, "{c:?}");
+        assert!((c.cl_max - 1.31).abs() < 1e-9);
+        // Doğrusal bölgedeki küçük kırık dalı kesmez
+        let q = [(-2.0, -0.2, 0.012), (0.0, 0.0, 0.010), (2.0, 0.3, 0.011), (3.0, 0.29, 0.012), (4.0, 0.5, 0.013), (9.0, 1.0, 0.03), (10.0, 0.8, 0.08)];
+        let t = PolarTable::from_points(1e5, &q.map(|(a, l, d)| (a, l, d, 0.0)));
+        assert!((t.at_cl(0.0).cd - 0.010).abs() < 1e-12 && (t.at_cl(0.0).cl_max - 1.0).abs() < 1e-12);
+    }
 
     fn lin(re: f64, cd0: f64) -> PolarTable {
         // Cl = 0.1(α+2) 10°'ye kadar, sonra düşüş; Cd = cd0 + 0.01Cl²

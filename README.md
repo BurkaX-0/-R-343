@@ -6,15 +6,37 @@ Sabit kanat, multirotor ve VTOL için aerodinamik + itki analiz uygulaması (mas
 - **R**: rüzgâr
 - **343**: havada ses hızı, 20 °C'de ≈ 343 m/s (ISA deniz seviyesinde, 15 °C'de 340,3 m/s)
 
-Yol haritası: [ROADMAP.md](ROADMAP.md)
+Sürüm 0.9.0 (beta). Yol haritası: [ROADMAP.md](ROADMAP.md)
+
+## Neler yapar
+- **Profil:** NACA üretici, 2174 profillik kütüphane, viskoz çözücü (panel + sınır tabakası + eᴺ), polar, flap ve kalınlık düzenleme, DAT/DXF/XYZ dışa aktarma
+- **Kanat:** VLM, doğrusal olmayan taşıma çizgisi, profil sürüklemesi, yer etkisi, yan kayma
+- **Uçak:** kanat + kuyruk + gövde, denge, statik ve dinamik kararlılık, kumanda yüzeyleri
+- **İtki:** pervane (pala elemanı–girdap), motor, ESC, batarya eşleştirme; ölçülmüş pervane verisiyle kalibrasyon
+- **Multirotor:** askı ve ileri uçuş, süre, menzil, uyarılar, pervane/Kv arama
+- **Performans ve görev:** hız zarfı, tırmanma, kalkış, V–n, VTOL geçişi, enerji bütçesi
+- Türkçe ve İngilizce; proje dosyası, geri al/yinele, CSV, yazdır/PDF. Çevrimdışı çalışır.
+
+## Doğruluk (otomatik testlerle denetlenir)
+| Model | Karşılaştırma | Fark |
+|---|---|---|
+| Profil, viskoz | XFOIL (NACA 0012/2412, Re 10⁶) | Cd ≤ %1,7; Cl ≤ 0,007 |
+| Uçak VLM | AeroSandbox VLM | CL %0,15; nötr nokta %0,5 MAC; türevler ≤ %4 |
+| Pervane, yalnız çap × hatve | UIUC ölçümü, uydurmada kullanılmayan 2 pervane | durağan itki ≤ %10; güç ≤ %16 |
+| Multirotor askı gücü | 5 ölçülmüş uçuş | −%22 … +%11 |
+| Sabit kanat performansı | Anderson CP-1 örneği | ≤ %2 |
+
+Kanat sonuçları rüzgâr tüneli verisiyle henüz doğrulanmadı. Motor sıcaklığı kaba bir kestirimdir (±20 °C). Uçuş güvenliği kararlarını yalnızca bu hesaplara dayandırmayın.
 
 ## Geliştirme
 ```
-cargo test -p gr-core        # çekirdek doğrulama testleri
+cargo test                   # çekirdek ve API testleri
 cd app && npm install
-npx tauri dev                # masaüstü uygulamasını çalıştır (Windows: Rust + Node gerekli)
+npx tauri dev                # masaüstü uygulaması (Windows: Rust + Node gerekli)
 ```
-Windows yükleyicisi her `main` gönderiminde GitHub Actions'ta derlenir (Actions → son çalışma → Artifacts).
+Tarayıcıda denemek için: `cargo run --release -p gr-api --example devserver` ve ayrı bir uçbirimde `cd app && npm run dev`.
 
-## Veri kaynakları
-Profil kütüphanesi: [UIUC Airfoil Coordinates Database](https://m-selig.ae.illinois.edu/ads/coord_database.html) (Michael Selig, Illinois Üniversitesi), [AeroSandbox](https://github.com/peterdsharpe/AeroSandbox) derlemesi üzerinden. Dosya başlıkları (tasarımcı atıfları dahil) olduğu gibi korunur; Selig'in bazı profilleri CC BY 4.0 lisanslıdır.
+Windows yükleyicisi her `main` gönderiminde GitHub Actions'ta derlenir (Actions → son çalışma → Artifacts). `v*` etiketi gönderilince yükleyici ve SHA-256 değeriyle **taslak** bir sürüm oluşur; yayımlamak depo sahibine kalır.
+
+## Lisans ve veri
+Kodun lisansı henüz seçilmedi. Veri kaynakları ve atıflar: [DATA-LICENSE.md](DATA-LICENSE.md)
