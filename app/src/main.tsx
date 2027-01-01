@@ -195,7 +195,7 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
         for (const e of ["afterprint", "pointerdown", "keydown"]) window.addEventListener(e, () => done(), { once: true });
       });
       await printPage();
-      await closed;
+      if (window.__TAURI_INTERNALS__) await closed;
     } finally {
       setPrinting(false);
     }
