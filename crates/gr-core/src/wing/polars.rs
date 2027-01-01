@@ -64,23 +64,31 @@ impl PolarTable {
             }
         };
         add(&mut pts, 160, alphas, &opts);
-        // Yüksek kamberli profilde düşük Re'de patlayan kabarcık kalibre sabitle
-        // çözülemeyebilir; XFOIL sabitiyle bulunan tablo hiç tablo olmamasından iyidir.
-        if pts.len() < 3 && opts.cffac.gb > GBCON {
-            pts.clear();
-            let x = ViscousOptions { cffac: Cal { gb: GBCON, ..opts.cffac }, ..opts.clone() };
-            add(&mut pts, 160, alphas, &x);
-        }
         // Yakınsama tekil açılarda panellemeye bağlı takılabilir; art arda
         // takılmalar poları erken keserdi ve son nokta Cl max sanılırdı. Henüz
         // tutunma kaybı görülmediyse kalan açılar başka panellemeyle denenir.
-        if pts.len() >= 3 {
-            pts.sort_by(|a: &(f64, f64, f64, f64), b| a.0.total_cmp(&b.0));
+        let rest = |pts: &mut Vec<(f64, f64, f64, f64)>| -> Vec<f64> {
+            pts.sort_by(|a, b| a.0.total_cmp(&b.0));
             let top = pts.iter().map(|q| q.1).fold(f64::MIN, f64::max);
-            let last = pts[pts.len() - 1];
-            let left: Vec<f64> = alphas.iter().copied().filter(|a| *a > last.0).collect();
-            if last.1 >= top - 0.02 && left.len() > 1 {
-                add(&mut pts, 190, &left, &opts);
+            match pts.last() {
+                Some(l) if l.1 >= top - 0.02 => alphas.iter().copied().filter(|a| *a > l.0).collect(),
+                _ => vec![],
+            }
+        };
+        let left = rest(&mut pts);
+        if pts.len() >= 3 && left.len() > 1 {
+            add(&mut pts, 190, &left, &opts);
+        }
+        // Yüksek kamberli profilde düşük Re'de patlayan kabarcık kalibre sabitle
+        // çözülemeyebilir; XFOIL sabitiyle bulunan tam tablo, hiç tablo
+        // olmamasından ya da yarıda kesilmiş olandan iyidir.
+        let cut = rest(&mut pts).len() > 1 && pts.last().is_some_and(|l| l.0 < 8.0);
+        if (pts.len() < 3 || cut) && opts.cffac.gb > GBCON {
+            let x = ViscousOptions { cffac: Cal { gb: GBCON, ..opts.cffac }, ..opts.clone() };
+            let mut alt = vec![];
+            add(&mut alt, 160, alphas, &x);
+            if alt.len() > pts.len() {
+                pts = alt;
             }
         }
         t = PolarTable::from_points(t.re, &pts);
