@@ -274,12 +274,12 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
           <div class="table-wrap">
             <table class="sections">
               <colgroup>
-                <col style={{ width: "14%" }} />
-                <col style={{ width: "15%" }} />
-                <col style={{ width: "15%" }} />
-                <col style={{ width: "12%" }} />
                 <col style={{ width: "13%" }} />
-                <col style={{ width: "25%" }} />
+                <col style={{ width: "14%" }} />
+                <col style={{ width: "16%" }} />
+                <col style={{ width: "12%" }} />
+                <col style={{ width: "16%" }} />
+                <col style={{ width: "23%" }} />
                 <col style={{ width: "6%" }} />
               </colgroup>
               <thead>
@@ -322,6 +322,8 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
             <button class="plain" onClick={() => setShowWizard((v) => !v)} aria-expanded={showWizard}>
               {t.planformWizard}
             </button>
+          </div>
+          <div class="btnrow">
             <button class="plain" onClick={saveWing}>
               {t.saveWing}
             </button>
@@ -379,7 +381,7 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
                 <NumV label={t.speed} q="speed" min={1} max={300} step={1} value={speed} set={setSpeed} />
                 <NumV label={t.altitude} q="alt" step={100} value={altitude} set={setAltitude} />
                 <NumV label="Ncrit" step={0.5} min={0.5} max={20} value={ncrit} set={setNcrit} />
-                <label class="field">
+                <label class="field full">
                   <span>{t.frictionModel}</span>
                   <select value={xfoilMode ? "x" : "c"} onChange={(e) => setXfoilMode(e.currentTarget.value === "x")}>
                     <option value="c">{t.modelCalibrated}</option>
@@ -446,10 +448,12 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
           <SolveError t={t} error={error} stale={stale} />
         )}
         {busy && <p class="note">{method === "vlm" ? t.computing : t.computingPolars}</p>}
-        <Plot title={t.planform} height={240} equalAspect xLabel={`y [${m}]`} yLabel={`−x [${m}]`} series={planform} />
+        <div class="pair">
+          <Plot title={t.planform} height={240} equalAspect xLabel={`y [${m}]`} yLabel={`−x [${m}]`} series={planform} />
+          {res && <View3D pts={res.mesh.pts} nc={res.mesh.nc} ns={res.mesh.ns} values={res.dcp} height={300} label={`${t.view3d}: ΔCp, α = ${num(res.span.alpha, 1)}°`} resetLabel={t.resetView} />}
+        </div>
         {res && (
           <>
-            <View3D pts={res.mesh.pts} nc={res.mesh.nc} ns={res.mesh.ns} values={res.dcp} height={300} label={`${t.view3d}: ΔCp, α = ${num(res.span.alpha, 1)}°`} resetLabel={t.resetView} />
             {cur && (
               <dl class="readout big four">
                 <dt>CL</dt>
@@ -510,22 +514,24 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
                 {res.mach > 0.1 && `, M = ${num(res.mach, 2)}`}
               </p>
             )}
-            <Plot title={`${t.spanLoad}, α = ${num(res.span.alpha, 1)}°`} height={260} xLabel={`y [${m}]`} yLabel="cl" series={spanSeries} />
-            {res.span.bending && (
-              <Plot
-                title={`${t.bendingMoment}, α = ${num(res.span.alpha, 1)}°`}
-                height={200}
-                xLabel={`y [${m}]`}
-                yLabel="M / (q·S·b)"
-                series={[{ x: res.span.y.map(L), y: res.span.bending, color: col, width: 1.5 }]}
-              />
-            )}
-            {res.span.re && res.span.re.length === res.span.y.length && (
-              <Plot title={t.localRe} height={200} xLabel={`y [${m}]`} yLabel="Re" series={[{ x: res.span.y.map(L), y: res.span.re, color: col, width: 1.5 }]} />
-            )}
-            {pts.some((p) => p.speed != null) && (
-              <Plot title={t.levelSpeedPlot} height={220} xLabel="α [°]" yLabel={`V [${q.u("speed")}]`} series={[{ x: pts.filter((p) => p.speed != null).map((p) => p.alpha), y: pts.filter((p) => p.speed != null).map((p) => q.v("speed", p.speed as number)), color: col, markers: true }]} />
-            )}
+            <div class="pair">
+              <Plot title={`${t.spanLoad}, α = ${num(res.span.alpha, 1)}°`} height={260} xLabel={`y [${m}]`} yLabel="cl" series={spanSeries} />
+              {res.span.bending && (
+                <Plot
+                  title={`${t.bendingMoment}, α = ${num(res.span.alpha, 1)}°`}
+                  height={200}
+                  xLabel={`y [${m}]`}
+                  yLabel="M / (q·S·b)"
+                  series={[{ x: res.span.y.map(L), y: res.span.bending, color: col, width: 1.5 }]}
+                />
+              )}
+              {res.span.re && res.span.re.length === res.span.y.length && (
+                <Plot title={t.localRe} height={200} xLabel={`y [${m}]`} yLabel="Re" series={[{ x: res.span.y.map(L), y: res.span.re, color: col, width: 1.5 }]} />
+              )}
+              {pts.some((p) => p.speed != null) && (
+                <Plot title={t.levelSpeedPlot} height={220} xLabel="α [°]" yLabel={`V [${q.u("speed")}]`} series={[{ x: pts.filter((p) => p.speed != null).map((p) => p.alpha), y: pts.filter((p) => p.speed != null).map((p) => q.v("speed", p.speed as number)), color: col, markers: true }]} />
+              )}
+            </div>
             <div class="grid2">
               <Plot title="CL – α" height={240} xLabel="α [°]" yLabel="CL" series={[{ x: pts.map((p) => p.alpha), y: pts.map((p) => p.cl), color: col, markers: true }]} />
               <Plot

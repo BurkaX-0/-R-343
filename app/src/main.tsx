@@ -1,4 +1,4 @@
-import { Component, ComponentChildren, render } from "preact";
+import { Component, ComponentChildren, Fragment, render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { settled } from "./api";
 import "./styles.css";
@@ -189,7 +189,13 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
     setPrinting(true);
     try {
       await settled();
+      // Masaüstünde komut, yazdırma penceresi kapanmadan dönebilir: sayfa
+      // genişliğindeki yerleşim o pencere kapanana dek korunur
+      const closed = new Promise<void>((done) => {
+        for (const e of ["afterprint", "pointerdown", "keydown"]) window.addEventListener(e, () => done(), { once: true });
+      });
       await printPage();
+      await closed;
     } finally {
       setPrinting(false);
     }
@@ -258,18 +264,21 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
     }
     return null;
   };
+  const typeName = VEHICLES.find((x) => x.id === vehicle)!.name;
+  // Ad araç tipini zaten söylüyorsa tip yinelenmez ("Sabit kanat 1")
+  const named = Object.values(STRINGS).some((s) => meta!.name.toLowerCase().includes(s[typeName].toLowerCase()));
   return (
-    <div class="module">
+    <div class={printing ? "module printing" : "module"}>
       <div class="print-head">
         <h1>{meta!.name}</h1>
         <p>
-          {t.reportFor}, {t[VEHICLES.find((x) => x.id === vehicle)!.name]}, {new Date().toLocaleDateString(document.documentElement.lang === "tr" ? "tr-TR" : "en-GB", { dateStyle: "long" })}, ΓR-343 {__APP_VERSION__}
+          {t.reportFor}, {t[typeName]}, {new Date().toLocaleDateString(document.documentElement.lang === "tr" ? "tr-TR" : "en-GB", { dateStyle: "long" })}, ΓR-343 {__APP_VERSION__}
         </p>
       </div>
       <header>
         <button onClick={closeProject}>{t.backToStart}</button>
-        <input class="project-name" aria-label={t.projectName} value={meta!.name} onInput={(e) => renameProject(e.currentTarget.value)} />
-        <span>{t[VEHICLES.find((x) => x.id === vehicle)!.name]}</span>
+        <input class="project-name" aria-label={t.projectName} size={Math.min(40, Math.max(12, meta!.name.length + 1))} value={meta!.name} onInput={(e) => renameProject(e.currentTarget.value)} />
+        {!named && <span>{t[typeName]}</span>}
         <span class="spacer" />
         <button disabled={!canUndo} onClick={undo}>
           {t.undo}
@@ -288,18 +297,20 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
       <div class="module-body">
         <nav class="tabs">
           {tabs.map((k, i) => (
-            <div class="tab" key={k}>
+            <Fragment key={k}>
               {vehicle !== "multirotor" && GROUP[k] !== GROUP[tabs[i - 1]] && <p>{t[GROUP[k]]}</p>}
-              <button aria-current={k === active ? "page" : undefined} onClick={() => go(k)}>
-                {t[k]}
-                <small class={sums.get(k)?.bad ? "bad" : undefined}>{sums.has(k) ? `${sums.get(k)!.text}${k !== active && isOld(k) ? ` (${t.sumOld})` : ""}` : ""}</small>
-              </button>
-              {k === active && (
-                <button class="help-btn" title={`${t.helpOpen} (F1)`} aria-label={`${t.helpOpen}: ${t[k]}`} aria-expanded={help} onClick={() => setHelp((h) => !h)}>
-                  ?
+              <div class="tab">
+                <button aria-current={k === active ? "page" : undefined} onClick={() => go(k)}>
+                  {t[k]}
+                  {sums.has(k) && <small class={sums.get(k)!.bad ? "bad" : undefined}>{`${sums.get(k)!.text}${k !== active && isOld(k) ? ` (${t.sumOld})` : ""}`}</small>}
                 </button>
-              )}
-            </div>
+                {k === active && (
+                  <button class="help-btn" title={`${t.helpOpen} (F1)`} aria-label={`${t.helpOpen}: ${t[k]}`} aria-expanded={help} onClick={() => setHelp((h) => !h)}>
+                    ?
+                  </button>
+                )}
+              </div>
+            </Fragment>
           ))}
         </nav>
         {tabs.map((k) => (
@@ -346,6 +357,9 @@ class Guard extends Component<{ t: Strings; children: ComponentChildren }, { fai
   }
 }
 
+/** "Birimler: SI" → "SI": alanın adı zaten "Birimler" */
+const unitName = (s: string) => s.slice(s.indexOf(":") + 1).trim();
+
 function Settings({ t, lang, setLang, onClose }: { t: Strings; lang: Lang; setLang: (l: Lang) => void; onClose: () => void }) {
   const [units, setUnits] = useUnits();
   const [theme, setTheme] = useTheme();
@@ -376,15 +390,15 @@ function Settings({ t, lang, setLang, onClose }: { t: Strings; lang: Lang; setLa
       <label>
         {t.unitSystem}
         <select value={units} onChange={(e) => setUnits(e.currentTarget.value as Units)}>
-          <option value="si">{t.unitsSi}</option>
-          <option value="us">{t.unitsUs}</option>
+          <option value="si">{unitName(t.unitsSi)}</option>
+          <option value="us">{unitName(t.unitsUs)}</option>
         </select>
       </label>
       <p class="note">{t.unitsNote}</p>
       <button class="link" onClick={() => void openReleases()}>
         {t.checkUpdates}
       </button>
-      <p class="note legal">ΓR-343 {__APP_VERSION__} beta, © 2026–2027 BurkaX-0. {t.licenseLine}</p>
+      <p class="note legal">ΓR-343 {__APP_VERSION__} beta, © 2026–2027 <span class="nowrap">BurkaX-0</span>. {t.licenseLine}</p>
       <button onClick={onClose}>{t.close}</button>
     </div>
   );

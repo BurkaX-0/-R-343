@@ -425,33 +425,39 @@ export function PlaneWorkspace({ t, wingRows, onWingRows, active }: { t: Strings
           <SolveError t={t} error={error} stale={stale} />
         )}
         {busy && <p class="note">{viscous ? t.computingPolars : t.computing}</p>}
-        <Plot title={t.topView} height={260} equalAspect xLabel={`y [${q.u("len")}]`} yLabel={`−x [${q.u("len")}]`} series={top} />
+        <div class="pair">
+          <Plot title={t.topView} height={260} equalAspect xLabel={`y [${q.u("len")}]`} yLabel={`−x [${q.u("len")}]`} series={top} />
+          {res && (
+            <div class="view-group">
+              <div class="view-opts">
+                <label class="field">
+                  <span>{t.surfaceColor}</span>
+                  <select value={view.color} onChange={(e) => setView({ ...view, color: e.currentTarget.value })}>
+                    <option value="dcp">{t.colorDcp}</option>
+                    <option value="heat">{t.colorHeat}</option>
+                  </select>
+                </label>
+                <Num label={`${t.viewAlpha} [°]`} value={view.alpha} set={(v) => setView({ ...view, alpha: v })} />
+                <label class="check">
+                  <input type="checkbox" checked={view.lines} onChange={(e) => setView({ ...view, lines: e.currentTarget.checked })} />
+                  {t.streamlines}
+                </label>
+              </div>
+              <View3D
+                quads={res.view.quads.map((q) => q.p)}
+                values={heatOn ? res.view.heat : res.view.quads.map((q) => q.dcp)}
+                color={(v) => `rgb(${ramp(stops, (v - cLo) / (cHi - cLo || 1)).join(",")})`}
+                lines={res.view.lines}
+                height={360}
+                label={`${t.view3d}: ${heatOn ? t.colorHeat : "ΔCp"}, α = ${num(res.view.alpha, 1)}°`}
+                resetLabel={t.resetView}
+              />
+              <ColorBar stops={stops} lo={cLo} hi={cHi} unit={heatOn ? "W/(m²·K)" : "ΔCp"} digits={heatOn ? 0 : 2} />
+            </div>
+          )}
+        </div>
         {res && (
           <>
-            <div class="view-opts">
-              <label class="field">
-                <span>{t.surfaceColor}</span>
-                <select value={view.color} onChange={(e) => setView({ ...view, color: e.currentTarget.value })}>
-                  <option value="dcp">{t.colorDcp}</option>
-                  <option value="heat">{t.colorHeat}</option>
-                </select>
-              </label>
-              <Num label={`${t.viewAlpha} [°]`} value={view.alpha} set={(v) => setView({ ...view, alpha: v })} />
-              <label class="check">
-                <input type="checkbox" checked={view.lines} onChange={(e) => setView({ ...view, lines: e.currentTarget.checked })} />
-                {t.streamlines}
-              </label>
-            </div>
-            <View3D
-              quads={res.view.quads.map((q) => q.p)}
-              values={heatOn ? res.view.heat : res.view.quads.map((q) => q.dcp)}
-              color={(v) => `rgb(${ramp(stops, (v - cLo) / (cHi - cLo || 1)).join(",")})`}
-              lines={res.view.lines}
-              height={360}
-              label={`${t.view3d}: ${heatOn ? t.colorHeat : "ΔCp"}, α = ${num(res.view.alpha, 1)}°`}
-              resetLabel={t.resetView}
-            />
-            <ColorBar stops={stops} lo={cLo} hi={cHi} unit={heatOn ? "W/(m²·K)" : "ΔCp"} digits={heatOn ? 0 : 2} />
             {heatOn && <Bands t={t} untested={t.bandHeat3d} />}
             {(heatOn || view.lines) && <p class="note">{heatOn ? t.heat3dNote : ""} {view.lines ? t.lines3dNote : ""}</p>}
             {res.warnings.includes("statically_unstable") && <p class="error">{t.warnUnstable}</p>}

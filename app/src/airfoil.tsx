@@ -15,6 +15,7 @@ import { POLAR_COLORS, seriesColor } from "./theme";
 
 // Tipografik eksi işareti (U+2212)
 const num = (v: number, d: number) => v.toFixed(d).replace("-", "\u2212");
+const capital = (s: string) => s[0].toLocaleUpperCase(document.documentElement.lang) + s.slice(1);
 const pct = (v: number) => `${num(v * 100, 2)} %`;
 /** 1000000 → "1·10⁶" */
 const SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹";
@@ -181,6 +182,16 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
     }, 120);
     return () => ((live = false), clearTimeout(timer));
   }, [source, libQuery, libTMin, libTMax, active]);
+
+  // Listede tek sekme durağı vardır; oklar satırlar arasında gezdirir
+  const libFocus = Math.max(0, libHits.items.findIndex((it) => it.id === libId));
+  const libKey = (e: KeyboardEvent) => {
+    const row = (e.target as HTMLElement).closest("li");
+    const next = e.key === "ArrowDown" ? row?.nextElementSibling : e.key === "ArrowUp" ? row?.previousElementSibling : null;
+    if (!next) return;
+    e.preventDefault();
+    (next as HTMLElement).focus();
+  };
 
   const mach = parseNum(machText);
   const machValid = Number.isFinite(mach) && mach >= 0 && mach <= 0.8;
@@ -391,9 +402,9 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
                 <span class="dash">–</span>
                 <input aria-label={t.max} inputMode="decimal" placeholder={t.max} value={libTMax} onInput={(e) => setLibTMax(e.currentTarget.value)} />
               </div>
-              <ul class="liblist" role="listbox" aria-label={t.library}>
-                {libHits.items.map((it) => (
-                  <li key={it.id} role="option" aria-selected={it.id === libId} tabIndex={0} onClick={() => setLibId(it.id)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setLibId(it.id))} title={it.title}>
+              <ul class="liblist" role="listbox" aria-label={t.library} onKeyDown={libKey}>
+                {libHits.items.map((it, i) => (
+                  <li key={it.id} role="option" aria-selected={it.id === libId} tabIndex={i === libFocus ? 0 : -1} onClick={() => setLibId(it.id)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setLibId(it.id))} title={it.title}>
                     <span class="nm">{it.id}</span>
                     <span class="tc">{num(it.t * 100, 1)}</span>
                     <span class="tt">{it.title}</span>
@@ -404,6 +415,11 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
                 {libHits.total > libHits.items.length ? t.libShown(libHits.items.length, libHits.total) : t.libCount(libHits.total)} {t.libSource}
               </p>
             </div>
+          )}
+          {source === "lib" && baseFoil && (
+            <p class="chosen">
+              <strong>{libId}</strong> {baseFoil.name}
+            </p>
           )}
           {source === "naca" && (
             <>
@@ -452,9 +468,6 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
                   </button>
                 )}
               </details>
-              <button class="plain" onClick={exportDat}>
-                {t.exportDat}
-              </button>
               <details class="edit">
                 <summary>{t.exportDxf}</summary>
                 <Num label={t.dxfChord} unit="mm" value={cadChord} set={setCadChord} />
@@ -468,6 +481,9 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
                 </div>
                 <p class="note">{t.dxfNote}</p>
               </details>
+              <button class="plain" onClick={exportDat}>
+                {t.exportDat}
+              </button>
             </>
           )}
         </section>
@@ -535,66 +551,6 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
             </>
           )}
         </section>
-
-        {shown && (
-          <section aria-live="polite">
-            <p class="result-head">
-              {shown.foil.name}, α = {num(shown.alpha, 2)}°, {shown.cond || t.inviscidShort}
-              {busy && `. ${t.computing}`}
-            </p>
-            {inv && (
-              <dl class="readout big">
-                <dt>Cl</dt>
-                <dd>{num(inv.cl, 4)}</dd>
-                <dt>
-                  Cm <small>c/4</small>
-                </dt>
-                <dd>{num(inv.cm, 4)}</dd>
-              </dl>
-            )}
-            {visc && (
-              <>
-                {unconverged && <p class="error">{t.notConverged}</p>}
-                <dl class={`readout big${unconverged ? " stale" : ""}`}>
-                  <dt>Cl</dt>
-                  <dd>{num(visc.cl, 4)}</dd>
-                  <dt>Cd</dt>
-                  <dd>{num(visc.cd, 5)}</dd>
-                  <dt>
-                    Cm <small>c/4</small>
-                  </dt>
-                  <dd>{num(visc.cm, 4)}</dd>
-                  <dt>Cl/Cd</dt>
-                  <dd>{num(visc.cl / visc.cd, 1)}</dd>
-                </dl>
-                <dl class="readout">
-                  <dt>{t.cdFriction}</dt>
-                  <dd>{num(visc.cdf, 5)}</dd>
-                  <dt>{t.cdPressure}</dt>
-                  <dd>{num(visc.cdp, 5)}</dd>
-                  <dt>{t.xtrUpperRes}</dt>
-                  <dd>{num(visc.xtrUpper, 3)}</dd>
-                  <dt>{t.xtrLowerRes}</dt>
-                  <dd>{num(visc.xtrLower, 3)}</dd>
-                </dl>
-              </>
-            )}
-          </section>
-        )}
-
-        {mode === "viscous" && (
-          <section>
-            <h3>{t.polar}</h3>
-            <div class="row3">
-              <NumV label={`α ${t.from}`} step={1} min={-90} max={90} value={aFrom} set={setAFrom} />
-              <NumV label={`α ${t.to}`} step={1} min={-90} max={90} value={aTo} set={setATo} />
-              <NumV label={t.step} step={0.25} min={0.1} max={30} value={aStep} set={setAStep} />
-            </div>
-            <button class="primary" disabled={polarBusy || !reValid || !foil} onClick={runPolar}>
-              {polarBusy ? t.computing : t.computePolar}
-            </button>
-          </section>
-        )}
       </aside>
 
       <div class="plots">
@@ -611,39 +567,76 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
           </button>
         </div>
 
+        {shown && (
+          <div class={view === "point" ? "point-result" : "point-result no-screen"} aria-live="polite">
+            <p class="plot-title">
+              {shown.foil.name}, α = {num(shown.alpha, 2)}°, {shown.cond || t.inviscidShort + (shown.mach > 0 ? `, M = ${num(shown.mach, 2)}` : "")}
+              {busy && `. ${t.computing}`}
+            </p>
+            {unconverged && <p class="error">{t.notConverged}</p>}
+            <dl class={`readout big four${unconverged ? " stale" : ""}`}>
+              <dt>Cl</dt>
+              <dd>{num((visc ?? inv)!.cl, 4)}</dd>
+              {visc && (
+                <>
+                  <dt>Cd</dt>
+                  <dd>{num(visc.cd, 5)}</dd>
+                </>
+              )}
+              <dt>
+                Cm <small>c/4</small>
+              </dt>
+              <dd>{num((visc ?? inv)!.cm, 4)}</dd>
+              {visc && (
+                <>
+                  <dt>Cl/Cd</dt>
+                  <dd>{num(visc.cl / visc.cd, 1)}</dd>
+                </>
+              )}
+            </dl>
+            {visc && (
+              <p class="note">
+                {t.cdFriction} {num(visc.cdf, 5)}, {t.cdPressure} {num(visc.cdp, 5)}. {t.xtrUpperRes} {num(visc.xtrUpper, 3)}. {t.xtrLowerRes} {num(visc.xtrLower, 3)}.
+              </p>
+            )}
+          </div>
+        )}
+
         {view === "point" && foil && (
           <>
             <Plot title={`${foil.name}: ${t.geometry.toLowerCase()}`} height={200} equalAspect xLabel="x/c" yLabel="y/c" series={geomSeries} />
             {(visc?.supersonic || inv?.supersonic) && <p class="error">{t.supersonicWarning}</p>}
-            {cpSeries.length > 0 && (
-              <Plot
-                title={`${pf!.name}: Cp, α = ${num(shown!.alpha, 2)}°, ${shown!.cond || t.inviscidShort + (shown!.mach > 0 ? `, M = ${num(shown!.mach, 2)}` : "")}`}
-                height={320}
-                invertY
-                xLabel="x/c"
-                yLabel="Cp"
-                series={cpSeries}
-              />
-            )}
-            {visc && (
-              <>
-                <div class="seg bl-tabs" role="radiogroup" aria-label={t.boundaryLayer}>
-                  {(Object.keys(blLabel) as BlQty[]).map((q) => (
-                    <button key={q} role="radio" aria-checked={blQty === q} onClick={() => setBlQty(q)}>
-                      {blLabel[q]}
-                    </button>
-                  ))}
-                </div>
+            <div class="pair end">
+              {cpSeries.length > 0 && (
                 <Plot
-                  title={`${pf!.name}: ${t.boundaryLayer} ${blLabel[blQty]}, α = ${num(shown!.alpha, 2)}°, ${shown!.cond}`}
-                  height={260}
+                  title="Cp"
+                  height={300}
+                  invertY
                   xLabel="x/c"
-                  yLabel={blLabel[blQty]}
-                  yDomain={blDomain()}
-                  series={blSeries}
+                  yLabel="Cp"
+                  series={cpSeries}
                 />
-              </>
-            )}
+              )}
+              {visc && (
+                <div>
+                  <div class="seg bl-tabs" role="radiogroup" aria-label={t.boundaryLayer}>
+                    {(Object.keys(blLabel) as BlQty[]).map((q) => (
+                      <button key={q} role="radio" aria-checked={blQty === q} onClick={() => setBlQty(q)}>
+                        {blLabel[q]}
+                      </button>
+                    ))}
+                  </div>
+                  <Plot
+                    title={`${capital(t.boundaryLayer)}: ${blLabel[blQty]}`}
+                    height={300}
+                    xLabel="x/c"
+                    yLabel={blLabel[blQty]}
+                    yDomain={blDomain()}
+                    series={blSeries}
+                  />
+                </div>
+              )}
+            </div>
           </>
         )}
 
@@ -651,6 +644,14 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
 
         {view === "polar" && (
           <>
+            <div class="polar-run">
+              <NumV label={`α ${t.from}`} step={1} min={-90} max={90} value={aFrom} set={setAFrom} />
+              <NumV label={`α ${t.to}`} step={1} min={-90} max={90} value={aTo} set={setATo} />
+              <NumV label={t.step} step={0.25} min={0.1} max={30} value={aStep} set={setAStep} />
+              <button class="primary" disabled={polarBusy || (mode === "viscous" && !reValid) || !foil} onClick={() => (setMode("viscous"), void runPolar())}>
+                {polarBusy ? t.computing : t.computePolar}
+              </button>
+            </div>
             {polars.length === 0 ? (
               <p class="note">{t.polarEmpty}</p>
             ) : (
