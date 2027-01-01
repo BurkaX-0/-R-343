@@ -59,7 +59,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev rpm xvfb imagemagick
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev rpm xvfb imagemagick dbus
       - run: npm ci
         working-directory: app
       - run: npx tauri build --bundles deb,rpm
@@ -69,12 +69,19 @@ jobs:
           ls -l target/release/bundle/deb/*.deb target/release/bundle/rpm/*.rpm
           sudo apt-get install -y ./target/release/bundle/deb/*.deb
           bin=$(dpkg -L gr-343 | grep '^/usr/bin/')
-          xvfb-run -a -s "-screen 0 1280x800x24" bash -c "
-            $bin & p=\$!
-            sleep 15
-            kill -0 \$p
-            import -window root ekran.png
-            kill \$p"
+          cat > /tmp/ac.sh <<'S'
+          "$1" & p=$!
+          sleep 20
+          kill -0 $p || exit 1
+          import -window root "$2"
+          kill $p
+          S
+          # Boş pencere de hatadır: ekranda yeterince renk olmalı
+          dene() {
+            env $1 xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash /tmp/ac.sh "$bin" ekran.png
+            n=$(identify -format %k ekran.png); echo "[$1] renk sayısı: $n"; test "$n" -gt 50
+          }
+          dene GR=1 || dene WEBKIT_DISABLE_DMABUF_RENDERER=1 || dene WEBKIT_DISABLE_COMPOSITING_MODE=1
       - uses: actions/upload-artifact@v4
         with:
           name: linux-ekran
