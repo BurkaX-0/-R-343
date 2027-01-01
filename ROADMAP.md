@@ -137,6 +137,7 @@ Kararlar (araştırma özetleri): pervane ölçüm tabloları gömülmez, yalnı
   - Kanat ilk kez rüzgâr tüneliyle karşılaştırıldı (TN 1270)
   - Polar tablosu: takılan açıda erken vazgeçip son noktayı Cl max sayma hatası düzeldi; S1223 (Re 5e5) çözülüyor; açı aralığı −12°'ye dek; eksik Re için uyarı
   - Görev her fazı kendi yüksekliğindeki havayla çözer; uç Mach sürüklemesi; ısı ortalaması yay uzunluğuyla; uyarılarda °F
+- [x] 0.9.1: her sayfada yardım (`?`, F1), hata kutusu ve "Alanı göster", yeni giriş ekranı ve üç örnek, Linux paketleri (.deb, .rpm; CI pencereyi açıp boş olmadığını denetler), İngilizce ve Türkçe README, sürüm iş akışı
 
 Açık:
 - Taşıma eğimi ölçülenden %2–8 fazla (XFOIL sınıfı yöntemlerin bilinen sapması); kalın köklü kanatta CL max %19'a dek fazla; ince profilde (NACA 0009) Cl max %25 fazla
@@ -147,4 +148,4 @@ Açık:
 - Multirotor gücü −%19…+%17: kalan fark bilinmeyen motor sabitleri, aviyonik tüketimi ve pervane markası; motor + pervane test düzeneği ölçümü gerekli
 - DXF ezdxf denetiminden geçti, SolidWorks'te açılarak denenmedi; flaplı profilde menteşe köşesi spline'da yuvarlanır (1000 mm veterde 20° flap için ≈ 0,6 mm)
 - Ters profil tasarımı, 3B panel yöntemi, tilt-rotor
-- Depo sahibinde: lisans seçimi, GitHub Pages'i açma, sürümü yayımlama, kod imzalama sertifikası, güncelleyici imza anahtarı
+- Depo sahibinde: lisans seçimi, GitHub Pages'i açma, deponun adını GR-343 yapma, kod imzalama sertifikası, güncelleyici imza anahtarı
