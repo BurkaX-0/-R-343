@@ -1,4 +1,5 @@
 // Kanat çalışma alanı: bölüm tablosu, planform ve 3D görünüm, VLM sonuçları.
+import { SolveError } from "./notice";
 import { useEffect, useState } from "preact/hooks";
 import { useDocVersion, useField } from "./project";
 import { Num, NumV, parseNum, Quantity, useQ } from "./unitsys";
@@ -440,9 +441,7 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
 
       <div class={stale ? "plots stale" : "plots"}>
         {error && (
-          <p class="error" role="alert">
-            {error} {stale && t.staleResults}
-          </p>
+          <SolveError t={t} error={error} stale={stale} />
         )}
         {busy && <p class="note">{method === "vlm" ? t.computing : t.computingPolars}</p>}
         <Plot title={t.planform} height={240} equalAspect xLabel={`y [${m}]`} yLabel={`−x [${m}]`} series={planform} />

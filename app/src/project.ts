@@ -228,7 +228,7 @@ function start(d: Doc, m: { id?: string; name: string; vehicle: Vehicle; dirty?:
   subs.forEach((s) => s.forEach((f) => f()));
   pingMeta();
 }
-export const newProject = (vehicle: Vehicle, name: string) => start({}, { vehicle, name });
+export const newProject = (vehicle: Vehicle, name: string, d: Doc = {}) => start(d, { vehicle, name });
 export const openRecent = (r: Recent) => start(r.doc, r);
 export function closeProject() {
   clearTimeout(timer);

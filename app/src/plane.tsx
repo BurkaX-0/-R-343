@@ -1,5 +1,6 @@
 // Uçak çalışma alanı: kanat + yatay kuyruk + dikey kuyruk tek VLM'de,
 // denge (trim), nötr nokta, statik pay ve yanal-yönsel türevler.
+import { SolveError } from "./notice";
 import { useEffect, useState } from "preact/hooks";
 import { fieldValue, useDocVersion, useField } from "./project";
 import { Num, NumV, parseNum, Quantity, useQ } from "./unitsys";
@@ -418,9 +419,7 @@ export function PlaneWorkspace({ t, wingRows, onWingRows, active }: { t: Strings
 
       <div class={stale ? "plots stale" : "plots"}>
         {error && (
-          <p class="error" role="alert">
-            {error} {stale && t.staleResults}
-          </p>
+          <SolveError t={t} error={error} stale={stale} />
         )}
         {busy && <p class="note">{viscous ? t.computingPolars : t.computing}</p>}
         <Plot title={t.topView} height={260} equalAspect xLabel={`y [${q.u("len")}]`} yLabel={`−x [${q.u("len")}]`} series={top} />

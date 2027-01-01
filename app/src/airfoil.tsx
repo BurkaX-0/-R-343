@@ -1,4 +1,5 @@
 // Profil çalışma alanı: geometri, viskoz olmayan / viskoz analiz, polarlar.
+import { SolveError } from "./notice";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { FlowView } from "./flow";
 import { useField } from "./project";
@@ -595,7 +596,7 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
       </aside>
 
       <div class="plots">
-        {error && <p class="error" role="alert">{apiError(t, error)}</p>}
+        {error && <SolveError t={t} error={apiError(t, error)} />}
         <div class="seg view-tabs" role="tablist">
           <button role="tab" aria-selected={view === "point"} onClick={() => setView("point")}>
             {t.operatingPoint}

@@ -1,4 +1,5 @@
 // Görev: fazların listesi, enerji bütçesi, batarya durumu.
+import { SolveError } from "./notice";
 import { Strings } from "./i18n";
 import { useDocVersion, useField } from "./project";
 import { Plot } from "./plot";
@@ -152,9 +153,7 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
       </aside>
       <div class={stale ? "plots stale" : "plots"}>
         {error && (
-          <p class="error" role="alert">
-            {error} {stale && t.staleResults}
-          </p>
+          <SolveError t={t} error={error} stale={stale} />
         )}
         {busy && <p class="note">{t.computingPolars}</p>}
         {res && (

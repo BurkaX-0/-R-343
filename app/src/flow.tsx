@@ -1,5 +1,6 @@
 // Akış görselleştirme: profil çevresinde hız / basınç / sıcaklık alanı,
 // akış çizgileri ve yüzey boyunca ısı taşınımı.
+import { SolveError } from "./notice";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { AirfoilData } from "./api";
 import { Strings } from "./i18n";
@@ -132,7 +133,7 @@ export function FlowView({ t, foil, alpha, active }: { t: Strings; foil: Airfoil
           </button>
         ))}
       </div>
-      {error && <p class="error">{error}</p>}
+      {error && <SolveError t={t} error={error} />}
       {busy && !res && <p class="note">{t.computing}</p>}
       {res && (
         <figure class="flow">
@@ -164,7 +165,7 @@ export function FlowView({ t, foil, alpha, active }: { t: Strings; foil: Airfoil
         <Num label={t.altitude} q="alt" value={cond.altitude} set={(v) => setCond({ ...cond, altitude: v })} />
         <Num label={t.surfaceTemp} q="temp" optional placeholder={t.optional} value={cond.surface} set={(v) => setCond({ ...cond, surface: v })} />
       </div>
-      {heat.error && <p class="error">{heat.error}</p>}
+      {heat.error && heat.error !== error && <SolveError t={t} error={heat.error} />}
       {h && (
         <>
           <Plot

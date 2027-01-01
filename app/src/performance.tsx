@@ -1,4 +1,5 @@
 // Performans: uçağın sürükleme poları + itki sistemi → hız zarfı, tırmanma, süre, kalkış.
+import { SolveError } from "./notice";
 import { call } from "./api";
 import { Strings } from "./i18n";
 import { fieldValue, useDocVersion, useField } from "./project";
@@ -155,9 +156,7 @@ export function PerformanceWorkspace({ t, active }: { t: Strings; active: boolea
       </aside>
       <div class={stale ? "plots stale" : "plots"}>
         {error && (
-          <p class="error" role="alert">
-            {error} {stale && t.staleResults}
-          </p>
+          <SolveError t={t} error={error} stale={stale} />
         )}
         {busy && <p class="note">{t.computingPolars}</p>}
         {res && (

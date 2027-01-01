@@ -1,4 +1,5 @@
 // Multirotor (ve VTOL kaldırma sistemi): askı, ileri uçuş, süre, uyarılar, parça önerisi.
+import { SolveError } from "./notice";
 import { useState } from "preact/hooks";
 import { call } from "./api";
 import { Strings } from "./i18n";
@@ -153,9 +154,7 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
       </aside>
       <div class={stale ? "plots stale" : "plots"}>
         {error && (
-          <p class="error" role="alert">
-            {error} {stale && t.staleResults}
-          </p>
+          <SolveError t={t} error={error} stale={stale} />
         )}
         {busy && <p class="note">{t.computing}</p>}
         {res && (

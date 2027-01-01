@@ -1,0 +1,14 @@
+name: Feature request / Özellik isteği
+description: Something you would like to calculate or see / Hesaplamak ya da görmek istediğiniz bir şey
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need it for? / Ne için gerekli?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How should it work? / Nasıl çalışmalı?

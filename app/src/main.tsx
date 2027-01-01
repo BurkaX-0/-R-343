@@ -12,6 +12,9 @@ import { MultirotorWorkspace } from "./multirotor";
 import { PerformanceWorkspace } from "./performance";
 import { MissionWorkspace } from "./mission";
 import { closeProject, forget, newProject, openProjectText, openRecent, Recent, recents, redo, renameProject, saveProject, undo, useField, useProject, Vehicle } from "./project";
+import { EXAMPLES } from "./examples";
+import { Help, HelpKey } from "./help";
+import { Notice } from "./notice";
 import { Units, useUnits } from "./unitsys";
 
 // Çevrilebilir düz metin anahtarları (sayı alan işlevler hariç)
@@ -62,77 +65,108 @@ function Start({ t, lang }: { t: Strings; lang: Lang }) {
     if (f) setError(!openProjectText(await f.text()));
     input.value = "";
   };
+  const when = (at: number) => {
+    const d = new Date(at);
+    const loc = lang === "tr" ? "tr-TR" : "en-GB";
+    const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const ago = Math.round((day(new Date()) - day(d)) / 864e5);
+    const hour = d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+    if (ago === 0) return `${t.today} ${hour}`;
+    if (ago === 1) return `${t.yesterday} ${hour}`;
+    return d.toLocaleDateString(loc, { day: "numeric", month: "long", year: "numeric" });
+  };
+  const vehicleName = (v: Vehicle) => t[VEHICLES.find((x) => x.id === v)!.name];
   return (
     <div class="start">
       <div class="brand">
         <Logo />
         <p>{t.tagline}</p>
       </div>
-
-      <h2>{t.whatDesigning}</h2>
-      <div class="vehicles">
-        {VEHICLES.map(({ id, name, desc, Drawing }) => (
-          <button class="vehicle" key={id} onClick={() => newProject(id, freshName(t[name]))}>
-            <Drawing />
-            <strong>{t[name]}</strong>
-            <span>{t[desc]}</span>
-          </button>
-        ))}
-      </div>
-
-      <section class="recent">
-        <h2>{t.recent}</h2>
-        {list.length === 0 && <p>{t.recentEmpty}</p>}
-        {list.length > 0 && (
-          <ul>
-            {list.map((r) => (
-              <li key={r.id}>
-                <button class="link" onClick={() => openRecent(r)}>
-                  {r.name}
-                </button>
-                <span>{t[VEHICLES.find((v) => v.id === r.vehicle)!.name]}</span>
-                <span>{new Date(r.at).toLocaleString(lang === "tr" ? "tr-TR" : "en-GB", { dateStyle: "medium", timeStyle: "short" })}</span>
-                <button
-                  class="link"
-                  onClick={() => {
-                    forget(r.id);
-                    setList(recents());
-                  }}
-                >
-                  {t.removeFromList}
-                </button>
-              </li>
+      <div class="start-cols">
+        <section>
+          <h2>{t.newProject}</h2>
+          <div class="vehicles">
+            {VEHICLES.map(({ id, name, desc, Drawing }) => (
+              <button class="vehicle" key={id} onClick={() => newProject(id, freshName(t[name]))}>
+                <Drawing />
+                <span>
+                  <strong>{t[name]}</strong>
+                  {t[desc]}
+                </span>
+              </button>
             ))}
-          </ul>
-        )}
-        <label class="plain filebtn">
-          {t.openProject}
-          <input type="file" accept=".gr343,.json" onChange={open} />
-        </label>
-        {error && (
-          <p class="error" role="alert">
-            {t.projectInvalid}
-          </p>
-        )}
-      </section>
+          </div>
+        </section>
+        <div>
+          <section class="recent">
+            <h2>{t.recent}</h2>
+            {list.length === 0 && <p>{t.recentEmpty}</p>}
+            {list.length > 0 && (
+              <ul>
+                {list.map((r) => (
+                  <li key={r.id}>
+                    <button class="open" onClick={() => openRecent(r)}>
+                      <strong>{r.name}</strong>
+                      <span>
+                        {vehicleName(r.vehicle)}, {when(r.at)}
+                      </span>
+                    </button>
+                    <button
+                      class="link"
+                      aria-label={`${t.removeFromList}: ${r.name}`}
+                      onClick={() => {
+                        forget(r.id);
+                        setList(recents());
+                      }}
+                    >
+                      {t.removeFromList}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <label class="plain filebtn">
+              {t.openProject}
+              <input type="file" accept=".gr343,.json" onChange={open} />
+            </label>
+            {error && (
+              <Notice title={t.errFile}>
+                <p>{t.projectInvalid}</p>
+              </Notice>
+            )}
+          </section>
+          <section class="recent">
+            <h2>{t.examples}</h2>
+            <ul>
+              {EXAMPLES.map((e) => (
+                <li key={e.name}>
+                  <button class="open" onClick={() => newProject(e.vehicle, t[e.name], e.doc)}>
+                    <strong>{t[e.name]}</strong>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      </div>
     </div>
   );
 }
 
-const TABS: Record<Vehicle, Key[]> = {
+const TABS: Record<Vehicle, HelpKey[]> = {
   fixed: ["airfoil", "navWing", "navPlane", "navPropulsion", "navPerformance", "navMission"],
   multirotor: ["navMultirotor", "airfoil"],
   vtol: ["airfoil", "navWing", "navPlane", "navLift", "navPropulsion", "navPerformance", "navMission"],
 };
 
-function ModuleShell({ t }: { t: Strings }) {
+function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
   const { meta, canUndo, canRedo } = useProject();
   const vehicle = meta!.vehicle;
   const tabs = TABS[vehicle];
-  const [active, setActive] = useState<Key>(tabs[0]);
+  const [active, setActive] = useState<HelpKey>(tabs[0]);
   const [wingRows, setWingRows] = useField<Row[]>("wing.rows", DEFAULT_ROWS);
   // Sekme ilk açılışta bağlanır, sonra gizlenerek durumu korunur
-  const [seen, setSeen] = useState<Key[]>([tabs[0]]);
+  const [seen, setSeen] = useState<HelpKey[]>([tabs[0]]);
   // Yazdırmadan önce açılmış bütün sekmeler güncel girdilerle yeniden çözülür
   const [printing, setPrinting] = useState(false);
   const print = async () => {
@@ -146,12 +180,35 @@ function ModuleShell({ t }: { t: Strings }) {
   };
   const printRef = useRef(print);
   printRef.current = print;
-  const go = (k: Key) => {
+  const go = (k: HelpKey) => {
     setActive(k);
     setSeen((s) => (s.includes(k) ? s : [...s, k]));
   };
+  const [help, setHelp] = useState(false);
+  const closeHelp = () => {
+    setHelp(false);
+    document.querySelector<HTMLElement>(".help-btn")?.focus();
+  };
+  useEffect(() => {
+    const show = () => setHelp(true);
+    const to = (e: Event) => {
+      const k = (e as CustomEvent<HelpKey>).detail;
+      if (tabs.includes(k)) go(k);
+    };
+    window.addEventListener("gr-help", show);
+    window.addEventListener("gr-go", to);
+    return () => {
+      window.removeEventListener("gr-help", show);
+      window.removeEventListener("gr-go", to);
+    };
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F1") {
+        e.preventDefault();
+        setHelp((h) => !h);
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === "s") void saveProject();
@@ -164,7 +221,7 @@ function ModuleShell({ t }: { t: Strings }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const panel = (k: Key) => {
+  const panel = (k: HelpKey) => {
     const on = printing || active === k;
     switch (k) {
       case "airfoil":
@@ -215,16 +272,24 @@ function ModuleShell({ t }: { t: Strings }) {
       <div class="module-body">
         <nav class="tabs">
           {tabs.map((k) => (
-            <button key={k} aria-current={k === active ? "page" : undefined} onClick={() => go(k)}>
-              {t[k]}
-            </button>
+            <div class="tab" key={k}>
+              <button aria-current={k === active ? "page" : undefined} onClick={() => go(k)}>
+                {t[k]}
+              </button>
+              {k === active && (
+                <button class="help-btn" title={`${t.helpOpen} (F1)`} aria-label={`${t.helpOpen}: ${t[k]}`} aria-expanded={help} onClick={() => setHelp((h) => !h)}>
+                  ?
+                </button>
+              )}
+            </div>
           ))}
         </nav>
         {tabs.map((k) => (
-          <div class="tab-panel" key={k} hidden={k !== active} data-title={t[k]} data-seen={seen.includes(k) ? "" : undefined} data-first={k === tabs.find((x) => seen.includes(x)) ? "" : undefined}>
+          <div class="tab-panel" key={k} hidden={k !== active} data-key={k} data-title={t[k]} data-seen={seen.includes(k) ? "" : undefined} data-first={k === tabs.find((x) => seen.includes(x)) ? "" : undefined}>
             {seen.includes(k) && panel(k)}
           </div>
         ))}
+        {help && <Help t={t} lang={lang} page={active} onClose={closeHelp} />}
       </div>
     </div>
   );
@@ -244,12 +309,20 @@ class Guard extends Component<{ t: Strings; children: ComponentChildren }, { fai
     if (!this.state.failed) return children;
     return (
       <div class="start">
-        <p class="error" role="alert">
-          {t.crashed}
-        </p>
-        <button class="plain" onClick={closeProject}>
-          {t.backToStart}
-        </button>
+        <Notice title={t.crashed}>
+          <p>{t.crashHelp}</p>
+          <div class="btnrow">
+            <button class="plain" onClick={() => this.setState({ failed: false })}>
+              {t.tryAgain}
+            </button>
+            <button class="plain" onClick={() => void saveProject()}>
+              {t.saveProject}
+            </button>
+            <button class="plain" onClick={closeProject}>
+              {t.backToStart}
+            </button>
+          </div>
+        </Notice>
       </div>
     );
   }
@@ -304,7 +377,7 @@ function App() {
     <div class="frame">
       {meta ? (
         <Guard key={meta.id} t={t}>
-          <ModuleShell t={t} />
+          <ModuleShell t={t} lang={lang} />
         </Guard>
       ) : (
         <Start t={t} lang={lang} />

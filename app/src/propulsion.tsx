@@ -1,4 +1,5 @@
 // İtki sekmesi: tek motor–pervane hattı, gaz tablosu, hıza göre itki, pervane eğrileri.
+import { SolveError } from "./notice";
 import { Strings } from "./i18n";
 import { useDocVersion, useField } from "./project";
 import { Plot, Series } from "./plot";
@@ -58,9 +59,7 @@ export function PropulsionWorkspace({ t, active }: { t: Strings; active: boolean
       </aside>
       <div class={stale ? "plots stale" : "plots"}>
         {error && (
-          <p class="error" role="alert">
-            {error} {stale && t.staleResults}
-          </p>
+          <SolveError t={t} error={error} stale={stale} />
         )}
         {busy && <p class="note">{t.computing}</p>}
         {res && (
@@ -96,7 +95,7 @@ export function PropulsionWorkspace({ t, active }: { t: Strings; active: boolean
             </div>
           </>
         )}
-        {prop.error && !error && <p class="error">{prop.error}</p>}
+        {prop.error && !error && <SolveError t={t} error={prop.error} />}
         {prop.res && (
           <div class="grid2">
             <Plot title="CT – J" height={230} xLabel="J" yLabel="CT" series={curve("ct")} />

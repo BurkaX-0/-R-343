@@ -1,6 +1,6 @@
 [package]
 name = "gr-core"
-version = "0.9.0"
+version = "0.9.1"
 edition.workspace = true
 license.workspace = true
 description = "ΓR-343 hesap çekirdeği: atmosfer, birimler, çözücüler"

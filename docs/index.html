@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ΓR-343</title>
-<meta name="description" content="Wing, propeller and propulsion analysis for fixed-wing, multirotor and VTOL aircraft. Free, offline, for Windows.">
+<meta name="description" content="Wing, propeller and propulsion analysis for fixed-wing, multirotor and VTOL aircraft. Free, offline, for Windows and Linux.">
 <style>
 @font-face { font-family: "Atkinson Hyperlegible Next"; src: url("ahn-subset.woff2") format("woff2"); font-weight: 200 800; }
 :root { --film: #e6eaed; --sheet: #f3f5f6; --ink: #1e2833; --ink2: #4d5b68; --rule: #c5ced6; --test: #b93a12; }
@@ -19,6 +19,9 @@ h1 { font-size: 1.9rem; line-height: 1.25; font-weight: 650; max-width: 24em; ma
 h2 { font-size: 1.35rem; margin: 64px 0 12px; }
 p { max-width: 66ch; }
 .get { display: inline-block; margin: 16px 0 6px; background: var(--ink); color: #fff; text-decoration: none; padding: 12px 22px; border-radius: 2px; font-weight: 600; }
+.get.alt { background: var(--sheet); color: var(--ink); border: 1px solid var(--ink2); padding: 11px 18px; }
+.get.alt:hover { background: #fff; }
+.dl { display: flex; flex-wrap: wrap; gap: 0 12px; max-width: none; margin: 0; }
 .get:hover { background: #2c3a48; }
 .small { color: var(--ink2); font-size: 0.9rem; }
 figure { margin: 36px 0 0; }
@@ -41,15 +44,17 @@ html[lang="en"] [data-tr], html[lang="tr"] [data-en] { display: none; }
 <h1><span data-en>From airfoil to mission: aerodynamics and electric propulsion in one desktop app.</span><span data-tr>Profilden göreve: aerodinamik ve elektrikli itki tek masaüstü uygulamasında.</span></h1>
 <p data-en>For fixed-wing, multirotor and VTOL aircraft. Free, works offline, in English and Turkish.</p>
 <p data-tr>Sabit kanat, multirotor ve VTOL için. Ücretsizdir, çevrimdışı çalışır, Türkçe ve İngilizcedir.</p>
-<a class="get" href="https://github.com/BurkaX-0/-R-343/releases"><span data-en>Download for Windows</span><span data-tr>Windows için indir</span></a>
-<p class="small" data-en>Beta 0.9.0, under 10 MB. The installer is not code-signed, so Windows SmartScreen may warn you. Compare the SHA-256 value on the download page before you run it.</p>
-<p class="small" data-tr>Beta 0.9.0, 10 MB'tan küçük. Yükleyici imzalı olmadığı için Windows SmartScreen uyarı verebilir. Çalıştırmadan önce indirme sayfasındaki SHA-256 değerini karşılaştırın.</p>
-<figure><img src="img/performance.webp" width="1440" height="1000" alt="Performance tab"><figcaption><span data-en>Flight performance from your own aircraft geometry, motor, propeller and battery.</span><span data-tr>Kendi uçak geometriniz, motorunuz, pervaneniz ve bataryanızla uçuş performansı.</span></figcaption></figure>
+<p class="dl"><a class="get" href="https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/GR-343_0.9.1_x64-setup.exe"><span data-en>Download for Windows</span><span data-tr>Windows için indir</span></a>
+<a class="get alt" href="https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/GR-343_0.9.1_amd64.deb">Ubuntu, Debian (.deb)</a>
+<a class="get alt" href="https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/GR-343-0.9.1-1.x86_64.rpm">Fedora (.rpm)</a></p>
+<p class="small" data-en>Beta 0.9.1. The installers are not code-signed, so Windows SmartScreen may warn you. Compare the <a href="https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/SHA256SUMS.txt">SHA-256 values</a> before you run them.</p>
+<p class="small" data-tr>Beta 0.9.1. Yükleyiciler imzalı olmadığı için Windows SmartScreen uyarı verebilir. Çalıştırmadan önce <a href="https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/SHA256SUMS.txt">SHA-256 değerlerini</a> karşılaştırın.</p>
+<figure><img src="img/performance.webp" width="1440" height="900" alt="Performance tab"><figcaption><span data-en>Flight performance from your own aircraft geometry, motor, propeller and battery.</span><span data-tr>Kendi uçak geometriniz, motorunuz, pervaneniz ve bataryanızla uçuş performansı.</span></figcaption></figure>
 <div class="pair">
-<figure><img src="img/airfoil.webp" width="1440" height="1000" alt="Airfoil tab"><figcaption><span data-en>Flow field and surface heat transfer; 2174 airfoils built in.</span><span data-tr>Akış alanı ve yüzey ısı taşınımı; 2174 hazır profil.</span></figcaption></figure>
-<figure><img src="img/aircraft.webp" width="1440" height="1000" alt="Aircraft tab"><figcaption><span data-en>Streamlines, trim, neutral point and dynamic modes.</span><span data-tr>Akış çizgileri, denge, nötr nokta ve dinamik modlar.</span></figcaption></figure>
-<figure><img src="img/multirotor.webp" width="1440" height="1000" alt="Multirotor tab"><figcaption><span data-en>Hover time, range and limits for multirotors.</span><span data-tr>Multirotor için askı süresi, menzil ve sınırlar.</span></figcaption></figure>
-<figure><img src="img/mission.webp" width="1440" height="1000" alt="Mission tab"><figcaption><span data-en>Battery budget for a VTOL mission, transition included.</span><span data-tr>Geçiş dahil VTOL görevinin batarya bütçesi.</span></figcaption></figure>
+<figure><img src="img/airfoil.webp" width="1440" height="900" alt="Airfoil tab"><figcaption><span data-en>Flow field and surface heat transfer; 2174 airfoils built in.</span><span data-tr>Akış alanı ve yüzey ısı taşınımı; 2174 hazır profil.</span></figcaption></figure>
+<figure><img src="img/aircraft.webp" width="1440" height="900" alt="Aircraft tab"><figcaption><span data-en>Streamlines, trim, neutral point and dynamic modes.</span><span data-tr>Akış çizgileri, denge, nötr nokta ve dinamik modlar.</span></figcaption></figure>
+<figure><img src="img/multirotor.webp" width="1440" height="900" alt="Multirotor tab"><figcaption><span data-en>Hover time, range and limits for multirotors.</span><span data-tr>Multirotor için askı süresi, menzil ve sınırlar.</span></figcaption></figure>
+<figure><img src="img/mission.webp" width="1440" height="900" alt="Mission tab"><figcaption><span data-en>Battery budget for a VTOL mission, transition included.</span><span data-tr>Geçiş dahil VTOL görevinin batarya bütçesi.</span></figcaption></figure>
 </div>
 <h2><span data-en>How accurate is it?</span><span data-tr>Ne kadar doğru?</span></h2>
 <div class="wrap"><table>

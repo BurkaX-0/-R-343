@@ -1,0 +1,28 @@
+name: Bug report / Hata bildirimi
+description: Something is wrong or a result looks off / Yanlış çalışan bir şey ya da şüpheli bir sonuç
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / Ne oldu?
+      description: What you did, what you expected and what you saw. / Ne yaptınız, ne bekliyordunuz, ne gördünüz?
+    validations:
+      required: true
+  - type: textarea
+    id: project
+    attributes:
+      label: Project file or screenshot / Proje dosyası ya da ekran görüntüsü
+      description: Save the project, rename it to .txt and drop it here. / Projeyi kaydedin, adını .txt yapıp buraya sürükleyin.
+  - type: textarea
+    id: reference
+    attributes:
+      label: Reference for a wrong result / Yanlış sonuç için kaynak
+      description: Measurement, paper or other program you compared with. / Karşılaştırdığınız ölçüm, makale ya da program.
+  - type: input
+    id: version
+    attributes:
+      label: Version and system / Sürüm ve sistem
+      placeholder: 0.9.1, Windows 11
+    validations:
+      required: true
