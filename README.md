@@ -27,7 +27,7 @@ Version 0.9.1 (beta). Free, works offline, in English and Turkish.
 
 [Checksums](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/SHA256SUMS.txt) | [All versions](https://github.com/BurkaX-0/GR-343/releases) | [What changed](CHANGELOG.md)
 
-The Windows installer is not code-signed, so SmartScreen may warn you: choose *More info*, then *Run anyway*. On Linux, run `sudo apt install ./GR-343_0.9.1_amd64.deb` or `sudo dnf install ./GR-343-0.9.1-1.x86_64.rpm`.
+The Windows installer is not code-signed, so SmartScreen and some antivirus programs may warn about an unknown file. Check that its SHA-256 matches [SHA256SUMS.txt](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/SHA256SUMS.txt) (`Get-FileHash` in PowerShell) before you run it. If your antivirus names a specific threat, do not run the file; please open an issue with that name. On Linux, run `sudo apt install ./GR-343_0.9.1_amd64.deb` or `sudo dnf install ./GR-343-0.9.1-1.x86_64.rpm`.
 
 ## Try it in 30 seconds
 

@@ -27,7 +27,7 @@ Sürüm 0.9.1 (beta). Ücretsizdir, çevrimdışı çalışır, Türkçe ve İng
 
 [SHA-256 değerleri](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/SHA256SUMS.txt) | [Bütün sürümler](https://github.com/BurkaX-0/GR-343/releases) | [Değişiklikler](CHANGELOG.md)
 
-Windows yükleyicisi imzalı olmadığı için SmartScreen uyarı verebilir: *Ek bilgi*, sonra *Yine de çalıştır*. Linux'ta `sudo apt install ./GR-343_0.9.1_amd64.deb` ya da `sudo dnf install ./GR-343-0.9.1-1.x86_64.rpm` komutunu kullanın.
+Windows yükleyicisi imzalı olmadığı için SmartScreen ve bazı antivirüsler tanınmayan dosya uyarısı verebilir. Çalıştırmadan önce SHA-256 değerinin [SHA256SUMS.txt](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/SHA256SUMS.txt) ile aynı olduğuna bakın (PowerShell'de `Get-FileHash`). Antivirüs belirli bir tehdit adı veriyorsa dosyayı çalıştırmayın ve o adı Issues sayfasına yazın. Linux'ta `sudo apt install ./GR-343_0.9.1_amd64.deb` ya da `sudo dnf install ./GR-343-0.9.1-1.x86_64.rpm` komutunu kullanın.
 
 ## 30 saniyede deneyin
 

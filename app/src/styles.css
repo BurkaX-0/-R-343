@@ -364,6 +364,7 @@ table.results th:first-child, table.results td:first-child { text-align: left; }
 /* En küçük pencere (960 px) */
 @media (max-width: 1100px) {
   .module-body { grid-template-columns: 150px 1fr; }
+  .tabs small { white-space: normal; }
   .workspace:has(> .inputs.wide) { grid-template-columns: 410px 1fr; }
   .readout.big.four { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, auto); }
 }
