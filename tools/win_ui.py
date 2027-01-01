@@ -9,7 +9,7 @@
 Yalnız `playwright` ve (Windows'ta) `pillow` ister. Bulgular metin olarak yazılır;
 "KONTROL ... HATA" satırı varsa çıkış kodu 1'dir.
 """
-import base64, gzip, io, json, math, os, re, subprocess, sys, time
+import base64, gzip, io, json, math, os, re, subprocess, sys, threading, time
 
 PORT = 9222
 WAIT = r"""()=>{const a=document.querySelector('.tab-panel:not([hidden]) .plots');
@@ -160,26 +160,45 @@ class App:
 
     def __init__(self, pw, kind, target):
         self.pw, self.win, self.target = pw, kind == "win", target
-        self.proc = self.ctx = self.browser = self.pg = None
+        self.proc = self.ctx = self.browser = self.pg = self.way = None
+
+    def connect(self):
+        args = f"--remote-debugging-port={PORT}"
+        exe = os.environ.get("EXE2", self.target) if self.way == "exe2" else self.target
+        if self.way == "kayıt":
+            import winreg
+
+            with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments") as k:
+                winreg.SetValueEx(k, os.path.basename(exe), 0, winreg.REG_SZ, args)
+        self.proc = subprocess.Popen([exe], env=dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=args), cwd=os.path.expanduser("~"))
+        err, end = None, time.time() + 40
+        while time.time() < end:
+            if self.proc.poll() is not None:
+                raise SystemExit(f"uygulama kapandı, çıkış kodu {self.proc.returncode}")
+            try:
+                self.browser = self.pw.chromium.connect_over_cdp(f"http://127.0.0.1:{PORT}")
+                if self.browser.contexts and self.browser.contexts[0].pages:
+                    return True
+                self.browser.close()
+            except Exception as e:
+                err = e
+            time.sleep(0.5)
+        say(f"CDP '{self.way}' ile açılmadı:", str(err).splitlines()[0][:200])
+        self.proc.kill()
+        time.sleep(4)
+        return False
 
     def start(self):
         t = time.time()
         if self.win:
-            env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}")
-            self.proc = subprocess.Popen([self.target], env=env, cwd=os.path.expanduser("~"))
-            for _ in range(120):
-                try:
-                    self.browser = self.pw.chromium.connect_over_cdp(f"http://127.0.0.1:{PORT}")
-                    if self.browser.contexts and self.browser.contexts[0].pages:
-                        break
-                    self.browser.close()
-                except Exception as e:
-                    err = e
-                if self.proc.poll() is not None:
-                    raise SystemExit(f"uygulama kapandı, çıkış kodu {self.proc.returncode}")
-                time.sleep(0.5)
+            # Yönetici yetkili süreçte (GitHub makinesi) ortam değişkeni yok sayılabiliyor:
+            # sırayla kayıt defteri ve aynı koddan, yalnız kapısı açık derlenmiş exe denenir
+            for self.way in [self.way] if self.way else ["ortam", "kayıt", "exe2"]:
+                if self.connect():
+                    break
             else:
-                raise SystemExit(f"CDP bağlantısı kurulamadı: {err}")
+                raise SystemExit("CDP bağlantısı hiçbir yolla kurulamadı")
+            R["info"]["cdp_yolu"] = self.way
             self.ctx = self.browser.contexts[0]
             self.pg = self.ctx.pages[0]
             self.pg.wait_for_selector(".start", timeout=60000)
@@ -704,7 +723,13 @@ def native(app, T):
     u32.ShowWindow(h, 9)
     T.ms(600)
     save_dialog(app, T)
-    print_dialog(app, T)
+    # Yazdırma penceresi sayfayı kilitlerse tur takılmasın
+    w = threading.Timer(90, app.proc.kill)
+    w.start()
+    try:
+        print_dialog(app, T)
+    finally:
+        w.cancel()
 
 
 def dialogs(app):
@@ -874,6 +899,10 @@ def main():
 
     with sync_playwright() as pw:
         app = App(pw, cmd, sys.argv[2])
+        if cmd == "win":
+            guard = threading.Timer(35 * 60, lambda: app.proc.kill())
+            guard.daemon = True
+            guard.start()
         try:
             run(app)
         except BaseException as e:

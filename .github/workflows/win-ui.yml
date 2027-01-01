@@ -43,6 +43,16 @@ jobs:
           (Get-CimInstance Win32_OperatingSystem).Caption
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "Çözünürlük: $_" }
           Get-CimInstance Win32_VideoController | Format-List Name, CurrentHorizontalResolution, CurrentVerticalResolution | Out-String
+      - name: Yedek exe (yalnız hata ayıklama kapısı açık)
+        shell: pwsh
+        working-directory: app
+        run: |
+          $w = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).app.windows[0]
+          $w | Add-Member additionalBrowserArgs '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222'
+          @{ app = @{ windows = @($w) } } | ConvertTo-Json -Depth 9 | Set-Content "$env:RUNNER_TEMP\kapi.json"
+          npx tauri build --no-bundle --config "$env:RUNNER_TEMP\kapi.json"
+          Copy-Item ../target/release/gr-343.exe "$env:RUNNER_TEMP\gr-343-kapi.exe"
+          "EXE2=$env:RUNNER_TEMP\gr-343-kapi.exe" >> $env:GITHUB_ENV
       - run: pip install playwright pillow
       - name: Arayüz turu
         shell: pwsh
