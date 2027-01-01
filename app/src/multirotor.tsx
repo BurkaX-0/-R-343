@@ -10,7 +10,7 @@ import { Num, parseNum, useQ } from "./unitsys";
 import { saveText } from "./files";
 import { useSolve } from "./useSolve";
 import { apiError } from "./errors";
-import { BatteryInfo, BatteryInputs, batteryArgs, clock, driveArgs, DriveInputs, EnvInputs, envArgs, grams, MOTOR, MotorF, n, need, OpPoint, PROP, PropF, ThrottleTable, Warnings } from "./drive";
+import { BatteryInfo, BatteryInputs, batteryArgs, clock, driveArgs, DriveInputs, EnvInputs, envArgs, grams, MOTOR, MotorF, n, need, OpPoint, PROP, PropF, throttleCsv, ThrottleTable, Warnings } from "./drive";
 
 interface Flight {
   v: number;
@@ -44,10 +44,24 @@ interface Hit {
   current: number;
 }
 
+const SEARCH = { min: "8", max: "13", tw: "2" };
 const LAYOUT = { coaxial: false, spacing: "0.3", cda: "0.02" };
 export function copterArgs(vtol: boolean) {
   const l = fieldValue("lift.layout", LAYOUT);
   return { drive: driveArgs("lift"), battery: batteryArgs(), env: envArgs(), mass: need(fieldValue(vtol ? "plane.massText" : "copter.mass", vtol ? "1.5" : "1.6")), coaxial: l.coaxial, spacing: need(l.spacing), cda: need(l.cda) };
+}
+
+/** Arama sonuçlarının geçerli olduğu girdiler. "Kullan" düğmesinin değiştirdiği
+ *  alanlar dışarıda: kullanıcı önerileri art arda deneyebilsin. */
+function searchKey(vtol: boolean): string {
+  try {
+    const { drive, ...rest } = copterArgs(vtol);
+    const { blades, family, width } = drive.prop;
+    const { kv, rm, i0, ...motor } = drive.motor;
+    return JSON.stringify([rest, blades, family, width, motor, drive.escA, drive.escR, drive.count, fieldValue("lift.search", SEARCH)]);
+  } catch {
+    return "";
+  }
 }
 
 export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boolean; active: boolean }) {
@@ -57,28 +71,35 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
   const [lay, setLay] = useField("lift.layout", LAYOUT);
   const [motor, setMotor] = useField<MotorF>("lift.motor", MOTOR.lift);
   const [prop, setProp] = useField<PropF>("lift.prop", PROP.lift);
-  const [range, setRange] = useField("lift.search", { min: "8", max: "13", tw: "2" });
-  const [hits, setHits] = useState<Hit[] | null>(null);
+  const [range, setRange] = useField("lift.search", SEARCH);
+  const [found, setFound] = useState<{ items: Hit[]; key: string; motor: MotorF } | null>(null);
   const [searching, setSearching] = useState(false);
   const [sErr, setSErr] = useState<string | null>(null);
-  const { res, error, stale, busy } = useSolve<CopterRes>(t, "copter", () => copterArgs(vtol), [ver], active);
+  const hits = found && found.key === searchKey(vtol) ? found.items : null;
+  const { res, args, error, stale, busy } = useSolve<CopterRes>(t, "copter", () => copterArgs(vtol), [ver], active);
   const search = async () => {
     setSearching(true);
     setSErr(null);
     try {
-      setHits((await call<{ items: Hit[] }>("suggest", { copter: copterArgs(vtol), dMin: need(range.min), dMax: need(range.max), twMin: need(range.tw) })).items);
+      setFound(null);
+      const key = searchKey(vtol);
+      const { items } = await call<{ items: Hit[] }>("suggest", { copter: copterArgs(vtol), dMin: need(range.min), dMax: need(range.max), twMin: need(range.tw) });
+      setFound({ items, key, motor });
     } catch (e) {
       setSErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSearching(false);
     }
   };
+  // Sonucun ait olduğu pervane: alanlar o sırada değişmiş olabilir
+  const solved = (args as unknown as ReturnType<typeof copterArgs> | null)?.drive.prop;
   const f = res?.forward ?? [];
   const V = f.map((p) => q.v("speed", p.v));
   const tb = res?.table ?? [];
   const csv = () => {
-    const l = ["speed_m/s,tilt_deg,battery_W,time_s,range_m,throttle,rpm,motor_A"];
-    for (const p of f) l.push([p.v, p.tilt, p.power, p.time ?? "", p.range ?? "", p.op.throttle, p.op.rpm, p.op.iMotor].join(","));
+    const l = throttleCsv(tb);
+    if (!vtol && f.length > 1) l.push("", "speed_m/s,tilt_deg,battery_W,time_s,range_m,throttle,rpm,motor_A");
+    for (const p of vtol || f.length < 2 ? [] : f) l.push([p.v, p.tilt, p.power, p.time ?? "", p.range ?? "", p.op.throttle, p.op.rpm, p.op.iMotor].join(","));
     void saveText(l.join("\n"), "multirotor.csv", "text/csv");
   };
   const limit = res?.warnings.some((w) => !/near|marginal|cutoff|hot/.test(w));
@@ -139,10 +160,11 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
                       <button
                         class="link"
                         onClick={() => {
-                          const k2 = h.kv / parseNum(motor.kv);
+                          const m0 = found!.motor;
+                          const k2 = h.kv / parseNum(m0.kv);
                           setProp({ ...prop, diameter: String(+h.diameter.toFixed(2)), pitch: String(h.pitch), calib: false, table: "", geometry: "" });
                           // Aynı motorun farklı sarımı: Rm ∝ 1/Kv², I0 ∝ Kv
-                          setMotor({ ...motor, name: "", kv: n(h.kv, 0), rm: String(+(parseNum(motor.rm) / (k2 * k2)).toPrecision(4)), i0: String(+(parseNum(motor.i0) * k2).toPrecision(3)) });
+                          setMotor({ ...motor, name: "", kv: n(h.kv, 0), rm: String(+(parseNum(m0.rm) / (k2 * k2)).toPrecision(4)), i0: String(+(parseNum(m0.i0) * k2).toPrecision(3)) });
                         }}
                       >
                         {t.use}
@@ -172,7 +194,7 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
               <dt>{t.hoverPower}</dt>
               <dd>{res.hover ? `${n(res.hover.power, 0)} W` : "—"}</dd>
             </dl>
-            {prop.table.trim() ? <Bands t={t} items={[t.bandTable]} /> : prop.calib && prop.cRpm.trim() && prop.cThrust.trim() ? <Bands t={t} items={[t.bandCalibrated, t.bandTemp]} /> : <Bands t={t} items={[t.bandHoverPower, t.bandHoverTime, t.bandTemp]} />}
+            {solved?.table.trim() ? <Bands t={t} items={[t.bandTable]} /> : solved?.calib ? <Bands t={t} items={[t.bandCalibrated, t.bandTemp]} /> : <Bands t={t} items={[t.bandHoverPower, t.bandHoverTime, t.bandTemp]} />}
             <Warnings t={t} list={res.warnings} />
             <div class="grid2">
               <dl class="readout">
