@@ -1,6 +1,7 @@
 // Çekirdekten gelen İngilizce iletileri arayüz diline çevirir. "@anahtar"
 // biçimindekiler arayüzün kendi metinleridir. Tanınmayan ileti olduğu gibi kalır.
 import { Strings } from "./i18n";
+import { inUnits, Quantity } from "./unitsys";
 
 const NAMES: Record<string, string> = {
   "CL max": "CL max",
@@ -58,7 +59,28 @@ const NAMES: Record<string, string> = {
   scale: "Kalınlık ya da kamber",
 };
 
+// Alanı başka birimle gösterilen girdiler: ileti de alandaki birimle yazılır
+const SHOWN: Record<string, [Quantity, number?]> = {
+  "calibration thrust": ["gram", 1 / 0.00980665],
+  "motor mass [g]": ["gram"],
+  "take-off mass [kg]": ["mass"],
+  "drag area [m²]": ["area"],
+  "stopped rotor drag area": ["area"],
+  "wing area [m²]": ["area"],
+  "wing span [m]": ["len"],
+  "battery temperature": ["temp"],
+  "height [m]": ["alt"],
+  "vertical speed [m/s]": ["climb"],
+  "phase speed [m/s]": ["speed"],
+  "gust speed": ["speed"],
+  "hand launch speed": ["speed"],
+  headwind: ["speed"],
+  speed: ["speed"],
+  "speed range": ["speed"],
+};
+
 const LIST: [RegExp, string][] = [
+  [/^invalid arguments/, "Girilen değerlerden biri okunamadı. Alanları denetleyin."],
   [/^pitch\/diameter must/, "Hatve/çap oranı en çok 2 olabilir."],
   [/^blade count must/, "Pala sayısı 1 ile 8 arası olmalı."],
   [/^motor count must/, "Motor sayısı 1 ile 32 arası olmalı."],
@@ -96,6 +118,8 @@ const LIST: [RegExp, string][] = [
   [/^(Failed to fetch|NetworkError)/, "Hesap sunucusuna ulaşılamıyor."],
 ];
 const LIST_EN: [RegExp, string][] = [
+  [/^invalid arguments/, "One of the entered values could not be read. Check the fields."],
+  [/^Failed to fetch/, "The calculation server cannot be reached."],
   [/^parse error: NACA/, "Enter 4 or 5 digits for the NACA designation (for example 2412 or 23012)."],
   [/^parse error: hinge/, "Hinge x/c must be between 0.05 and 0.98."],
   [/^parse error/, "The file could not be read as airfoil coordinates."],
@@ -122,13 +146,24 @@ export function apiError(t: Strings, raw: string, tr = document.documentElement.
   const pol = /^no converged polar points for airfoil (?:naca:|lib:)?(.*)$/.exec(m);
   if (pol) return t.noPolarFor(pol[1]);
   for (const [re, text] of tr ? LIST : LIST_EN) if (re.test(m)) return text;
-  if (tr) {
-    const r = /^(.+?) out of range(?: \((.+)\))?(?:: (.+))?$/.exec(m);
-    if (r) {
-      const name = NAMES[r[1]] ?? (/^Mach/.test(r[1]) ? "Mach sayısı" : /^Reynolds/.test(r[1]) ? "Reynolds sayısı" : r[1]);
-      const val = r[3] && r[3] !== "NaN" ? ` (${r[3].replace("-", "−")})` : "";
-      return `${name} sınır dışında${val}${r[2] ? `; ${r[2]} arası olmalı` : ""}.`;
+  const r = /^(.+?) out of range(?: \((.+)\))?(?:: (.+))?$/.exec(m);
+  if (r) {
+    let name = tr ? (NAMES[r[1]] ?? (/^Mach/.test(r[1]) ? "Mach sayısı" : /^Reynolds/.test(r[1]) ? "Reynolds sayısı" : r[1])) : r[1];
+    let [, , range = "", val = ""] = r;
+    const lim = /^(-?[\d.]+)–(-?[\d.]+)(?: m\/s)?$/.exec(range);
+    const pct = r[1] === "battery reserve";
+    const shown = SHOWN[r[1]];
+    if (lim && (pct || shown)) {
+      const [q, k = 1] = shown ?? ["len"];
+      const f = (s: string) => String(+(pct ? Number(s) * 100 : inUnits(q, Number(s) * k)[0]).toPrecision(4));
+      range = `${f(lim[1])}–${f(lim[2])}`;
+      if (val && Number.isFinite(Number(val))) val = f(val);
+      name = `${name.replace(/ [[(][^[(]*[\])]$/, "")} [${pct ? "%" : inUnits(q, 0)[1]}]`;
     }
+    const neg = (s: string) => s.replace(/-/g, "−");
+    val = val && val !== "NaN" ? neg(val) : "";
+    if (tr) return `${name} sınır dışında${val && ` (${val})`}${range ? `; ${neg(range)} arası olmalı` : ""}.`;
+    return `${name.charAt(0).toUpperCase() + name.slice(1)} out of range${range && ` (${neg(range)})`}${val && `: ${val}`}`;
   }
   return m.charAt(0).toUpperCase() + m.slice(1);
 }
