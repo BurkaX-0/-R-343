@@ -201,9 +201,11 @@ class App:
             R["info"]["cdp_yolu"] = self.way
             self.ctx = self.browser.contexts[0]
             self.pg = self.ctx.pages[0]
+            # Playwright sayfaya "açık görünüm" taklidi koyar; sistem ayarı görünsün
+            self.pg.emulate_media(color_scheme="null")
             self.pg.wait_for_selector(".start", timeout=60000)
         else:
-            self.ctx = self.pw.chromium.launch_persistent_context(os.path.join(OUT, "profil"), executable_path="/usr/bin/google-chrome", viewport={"width": 1280, "height": 800}, color_scheme="light")
+            self.ctx = self.pw.chromium.launch_persistent_context(os.path.join(OUT, "profil"), executable_path="/usr/bin/google-chrome", viewport={"width": 1280, "height": 800}, color_scheme="light", ignore_default_args=["--hide-scrollbars"])
             self.pg = self.ctx.pages[0]
             self.pg.goto(self.target)
             self.pg.wait_for_selector(".start")
@@ -476,10 +478,10 @@ def run(app):
     # CSP gerçekten çalışıyor mu (beklenen engeller, bu yüzden en sonda)
     if app.win:
         v = pg.evaluate("""async()=>{const o=[];addEventListener('securitypolicyviolation',e=>o.push(e.effectiveDirective));
-          let n='açık';try{await fetch('https://example.com/')}catch{n='engelli'}let e='açık';try{(0,eval)('1')}catch{e='engelli'}
+          let n='açık';try{await fetch('https://example.com/')}catch{n='engelli'}const e=await new Promise(r=>setTimeout(()=>{try{(0,eval)('1');r('açık')}catch{r('engelli')}}));
           const s=document.createElement('script');s.textContent='window.__x=1';document.head.append(s);
           await new Promise(r=>setTimeout(r,300));return {ağ:n,eval:e,satıriçi:window.__x?'açık':'engelli',olay:o}}""")
-        check("CSP dış ağı, eval'i ve satır içi betiği engeller (deneme için bilerek yapıldı)", v["ağ"] == v["satıriçi"] == "engelli", v)
+        check("CSP dış ağı, eval'i ve satır içi betiği engeller (deneme için bilerek yapıldı)", v["ağ"] == v["satıriçi"] == v["eval"] == "engelli", v)
 
 
 def settings(app, T):
@@ -523,7 +525,7 @@ def settings(app, T):
     if app.win:
         for dark in (True, False):
             system_dark(dark)
-            T.ms(2500)
+            T.ms(5000)
             v, s = title_tone(app.hwnd()), tone()
             check(f"sistem {'koyu' if dark else 'açık'}: sayfa ve başlık uyar", (s[0] == "dark") == dark == v["koyu"], (s, v))
     else:
@@ -681,7 +683,7 @@ def native(app, T):
     T.key("navPlane")
 
     def smallest(tag):
-        u32.SetWindowPos(h, None, 0, 0, 300, 200, 0x16)
+        drag_corner(h)
         T.ms(1200)
         i = inner()
         check(f"en küçük pencere 960x600 ({tag})", abs(i[0] - 960) <= 2 and abs(i[1] - 600) <= 2, f"içerik {i}, çerçeve {rect(h)}, çalışma alanı {work_area()}")
@@ -732,6 +734,22 @@ def native(app, T):
         w.cancel()
 
 
+def drag_corner(h):
+    """Fareyle sağ alt köşeden küçültür (SetWindowPos alt sınırı uygulamaz)"""
+    u32.SetWindowPos(h, None, 10, 10, 1750, 950, 0x14)
+    time.sleep(0.8)
+    l, t, x, y = rect(h)
+    # Görünmez kenarlık payı: köşe tutamağı içerik sınırının hemen dışında
+    x, y = x - 6, y - 6
+    u32.SetCursorPos(x, y)
+    time.sleep(0.2)
+    u32.mouse_event(2, 0, 0, 0, 0)
+    for i in range(1, 21):
+        u32.SetCursorPos(int(x + (l + 250 - x) * i / 20), int(y + (t + 200 - y) * i / 20))
+        time.sleep(0.04)
+    u32.mouse_event(4, 0, 0, 0, 0)
+
+
 def dialogs(app):
     return [x for x in windows(app.proc.pid) if class_of(x) == "#32770"]
 
@@ -756,8 +774,14 @@ def save_dialog(app, T):
             grab(None, "w-kaydet")
             u32.PostMessageW(d[0], 0x111, 2, 0)
         else:
-            ed = [x for x in windows(None, d[0]) if class_of(x) == "Edit"]
-            say("  dosya adı önerisi:", [text_of(x) for x in ed])
+            ed = []
+            for x in windows(None, d[0]):
+                if class_of(x) == "Edit":
+                    b = C.create_unicode_buffer(300)
+                    u32.SendMessageW(x, 0x0D, 300, C.cast(b, C.c_void_p))
+                    say("  kutu:", u32.GetDlgCtrlID(x), repr(b.value))
+                    if b.value:
+                        ed.append(x)
             u32.SendMessageW(ed[0], 0x0C, 0, C.cast(C.c_wchar_p(path), C.c_void_p))
             T.ms(300)
             u32.PostMessageW(d[0], 0x111, 1, 0)
@@ -829,9 +853,20 @@ def compare(fa, fb):
     ca, cb = A["calls"], B["calls"]
     common = [k for k in ca if k in cb]
     say(f"\nHesap çağrısı: {len(ca)} / {len(cb)}, ortak girdi {len(common)}, bit bit aynı yanıt {sum(ca[k].get('sha') == cb[k].get('sha') for k in common)}")
-    worst = {}
-    for k in common:
-        a, b = ca[k], cb[k]
+    worst, pairs, din = {}, [(k, k) for k in common], 0.0
+    ra, rb = ([k for k in x if k not in common] for x in (ca, cb))
+    for k in ra:
+        # Girdide hesaplanmış profil koordinatları var; son basamakları ayrışabilir
+        m = next((j for j in rb if j.split()[0] == k.split()[0] and len(nums(j)) == len(nums(k)) and all(abs(x - y) <= 1e-9 * max(1, abs(x)) for x, y in zip(nums(k), nums(j)))), None)
+        if m is None:
+            say("  eşi yok:", k[:120])
+            continue
+        rb.remove(m)
+        pairs.append((k, m))
+        din = max([din] + [abs(x - y) for x, y in zip(nums(k), nums(m))])
+    say(f"Eşlenen çağrı {len(pairs)}; girdisi son basamakta farklı {len(pairs) - len(common)} (en büyük mutlak fark {din:.1e})")
+    for k, j in pairs:
+        a, b = ca[k], cb[j]
         cmd = k.split()[0]
         w = worst.setdefault(cmd, [0, 0, 0.0, ""])
         w[0] += 1
