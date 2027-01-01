@@ -282,7 +282,7 @@ export async function saveProject() {
   if (!meta) return;
   const saved = { id: meta.id, name: meta.name, doc };
   const text = JSON.stringify({ format: "GR-343 project", version: 1, name: meta.name, vehicle: meta.vehicle, fields: doc }, null, 1);
-  const file = `${meta.name.replace(/[^\p{L}\p{N}._ -]/gu, "").trim() || "project"}.gr343`;
+  const file = `${meta.name.replace(/[^\p{L}\p{N}.,_ -]/gu, "").trim() || "project"}.gr343`;
   if (await saveText(text, file, "application/json") && meta?.id === saved.id) {
     // Kaydetme penceresi açıkken yapılan değişiklik kaydedilmiş sayılmaz
     touch(meta.name !== saved.name || doc !== saved.doc);

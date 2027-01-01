@@ -404,10 +404,13 @@ table.results th:first-child, table.results td:first-child { text-align: left; }
 .plots > .error { margin: 0; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-left: 4px solid var(--test); padding: 8px 14px; max-width: 760px; }
 .inputs .error { font-size: var(--t-1); border-left: 3px solid var(--test); padding-left: 8px; margin: 6px 0; }
 .field textarea { width: 100%; font: inherit; font-size: var(--t-1); font-variant-numeric: tabular-nums; border: 1px solid var(--edge); border-radius: 2px; padding: 4px 7px; resize: vertical; }
-.phases { margin: 0 0 8px; padding: 0 0 0 1.4em; }
-.phases li { padding: 6px 0 0; border-top: 1px solid var(--rule); }
+.phases { margin: 0 0 8px; padding: 0; list-style: none; counter-reset: phase; }
+.phases li { position: relative; counter-increment: phase; padding: 6px 0 0 1.5em; border-top: 1px solid var(--rule); }
 .phases li:first-child { padding-top: 0; border-top: 0; }
-.phases li::marker { color: var(--ink-2); }
+/* WebKitGTK liste numarasını ızgaranın sonuna çizer; numara sayaçla yazılır */
+.phases li::before { content: counter(phase) "."; position: absolute; left: 0; top: 11px; color: var(--ink-2); }
+.phases li:first-child::before { top: 5px; }
+.to-wing { margin-bottom: 12px; }
 .phase-head { display: grid; grid-template-columns: 1fr auto auto auto; gap: 4px; margin-bottom: 6px; }
 .phase-head select { font: inherit; background: var(--paper); border: 1px solid var(--edge); border-radius: 2px; padding: 4px 7px; min-width: 0; }
 .phase-head .plain { padding: 4px 8px; }
@@ -457,7 +460,8 @@ table.results th:first-child, table.results td:first-child { text-align: left; }
   .tab-panel::before { content: attr(data-title); display: block; font-size: 15pt; font-weight: 650; margin: 0 0 3mm; }
   .inputs { border: 0; padding: 0; columns: 2; column-gap: 8mm; font-size: 8.5pt; }
   .inputs section { break-inside: avoid; padding: 2mm 0; }
-  .inputs .field { margin-bottom: 1mm; }
+  .inputs .field { margin-bottom: 1mm; break-inside: avoid; }
+  .inputs h3 { break-after: avoid; }
   /* Arka plan rengi basılmaz: seçenek düğmelerinden yalnız seçili olan yazılır */
   .view-tabs, .bl-tabs, .seg > :not([aria-checked="true"]) { display: none !important; }
   .seg { display: block; border: 0; margin-bottom: 1mm; }
