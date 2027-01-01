@@ -1,0 +1,13 @@
+GR-343
+Source: https://github.com/BurkaX-0/GR-343
+
+Copyright 2026-2027 BurkaX-0
+License: GPL-3.0-or-later
+The full text is in /usr/lib/GR-343/LICENSE.txt and, on Debian systems,
+in /usr/share/common-licenses/GPL-3.
+
+The airfoil and propeller data keep their own terms and credits; see
+DATA-LICENSE.md in this directory.
+
+The Atkinson Hyperlegible Next font is under the SIL Open Font License 1.1;
+see OFL.txt in this directory.
