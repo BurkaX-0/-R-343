@@ -1,10 +1,30 @@
-# ΓR-343 — Yol Haritası
+# Roadmap / Yol haritası
 
-XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi yalnızca tanıtım + indirme linki.
+No dates are promised. Ideas and priorities change with feedback: [open an issue](https://github.com/BurkaX-0/GR-343/issues/new/choose).
+Tarih sözü verilmez. Fikirler ve öncelikler geri bildirime göre değişir: [bildirim açın](https://github.com/BurkaX-0/GR-343/issues/new/choose).
 
-## Teknoloji kararı (öneri)
+| | English | Türkçe |
+|---|---|---|
+| **Next version** | Grouped side menu with live results, dark appearance, portable zip for Windows | Canlı sonuçlu gruplu yan menü, koyu görünüm, Windows için taşınabilir zip |
+| **Accuracy** | More thrust-stand, hover and flight measurements; lift slope (2–8 % high) and CL max of wings with thick roots (up to 19 % high) | Daha çok itki standı, askı ve uçuş ölçümü; taşıma eğimi (%2–8 fazla) ve kalın köklü kanatta CL max (%19'a dek fazla) |
+| **Known gaps** | Highly cambered airfoils (E423, S1223, FX 63-137) below Re 100,000; propellers larger than 19 in | Re 100.000'in altında çok kamburlu profiller (E423, S1223, FX 63-137); 19 inçten büyük pervaneler |
+| **Ideas, not started** | Inverse airfoil design, 3D panel method, tilt-rotor | Ters profil tasarımı, 3B panel yöntemi, tilt-rotor |
+| **Not planned for now** | Ice and droplet simulation, structural analysis | Buz ve su damlacığı benzetimi, yapısal analiz |
+
+What is already released is in [CHANGELOG.md](CHANGELOG.md). / Yayımlananlar: [CHANGELOG.md](CHANGELOG.md).
+
+<details>
+<summary>Development log (Turkish) / Geliştirme günlüğü</summary>
+
+Aşağıdakiler geliştirme sırasında tutulan notlardır; ilk plan ve eski ölçümler de içinde. Güncel doğruluk değerleri README'dedir.
+
+## İlk plan (2026)
+
+Aerodinamik ve elektrikli itki hesabını birleştiren, masaüstü öncelikli analiz uygulaması. Web sitesi yalnızca tanıtım + indirme linki.
+
+## Teknoloji kararı
 - **Masaüstü:** Tauri (küçük kurulum, Windows/macOS/Linux)
-- **Arayüz:** TypeScript + React; grafikler: Plotly/uPlot; 3D: Three.js
+- **Arayüz:** TypeScript + Preact; grafikler ve 3B görünüm kendi SVG/canvas çizimleri
 - **Çözücü çekirdeği:** Rust (hızlı, bellek güvenli, Tauri ile doğal); her çözücü ayrı modül + birim testleri
 - **Doğrulama:** Her çözücü için referans veri seti (XFOIL, UIUC tünel verisi, analitik çözümler) ve otomatik karşılaştırma testleri. Hata payı raporlanır.
 
@@ -104,15 +124,15 @@ XFLR5 + eCalc birleşimi, masaüstü öncelikli analiz uygulaması. Web sitesi y
 ## Çalışma kuralı
 Her faz küçük görevlere bölünür → önce test → kod → doğrulama → commit. Bir faz doğrulanmadan bir sonrakine geçilmez.
 
-### Faz 3 — kanat sekmesi tamamlandı (2026-12-21)
+### Faz 3: kanat sekmesi tamamlandı (2026-12-21)
 - Yan kayma β (VLM, yakın alan CY/Cl/Cn; AeroSandbox ile Cl %0,7, Cn %1), yer etkisi (ayna görüntü; McCormick ile h/b 0,1–0,3 uyumlu)
 - Kütle → seviye uçuş hızı, ağırlık merkezi/moment referansı girişi, basınç merkezi
 - Eğilme momenti ve yerel Re dağılımı grafikleri
 - Planform sihirbazı (açıklık, kök veteri, sivrilme, ¼ veter ok açısı, dihedral, uç burulması)
 - CSV dışa aktarma, kanat JSON kaydet/aç
-- Açık: rüzgâr tüneli doğrulaması (NACA TR-460 / TP-3151 tabloları çıkarılamadı) — ölçülmüş veri gerekli; CY ≈ %8 sapma (iz yönü)
+- Açık: rüzgâr tüneli doğrulaması (NACA TR-460 / TP-3151 tabloları çıkarılamadı): ölçülmüş veri gerekli; CY ≈ %8 sapma (iz yönü)
 
-### Faz 4 — tam uçak (başladı, 2026-12-21)
+### Faz 4: tam uçak (başladı, 2026-12-21)
 - Çok yüzeyli VLM: kanat + yatay kuyruk + dikey kuyruk tek sistemde (kanat aşağı sapması dahil)
 - Dikey kuyruk–yatay kuyruk birleşimi: kök/uç kenarı ana yüzeyin orta çizgisine oturtulur (aksi hâlde sistem neredeyse tekil, sonuç ağa göre zıplıyordu)
 - Doğrulama (AeroSandbox 4.2.10 VLM): CL %0,15, CDi %2,7, CLα %0,1, nötr nokta MAC'ın %0,5'i, CYβ %0,2, Clβ %3,8, Cnβ %2,4
@@ -149,3 +169,5 @@ Açık:
 - DXF ezdxf denetiminden geçti, SolidWorks'te açılarak denenmedi; flaplı profilde menteşe köşesi spline'da yuvarlanır (1000 mm veterde 20° flap için ≈ 0,6 mm)
 - Ters profil tasarımı, 3B panel yöntemi, tilt-rotor
 - Depo sahibinde: GitHub Pages'i açma, deponun adını GR-343 yapma, kod imzalama sertifikası, güncelleyici imza anahtarı
+
+</details>
