@@ -16,6 +16,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p gr-core -p gr-api
 
+  # Kullanıcıların çoğu Windows'ta: sin/exp/pow kitaplığı farklı olduğundan testler orada da koşar.
+  # Bilinen hata (viscous_polars_match_xfoil) düzelene kadar sürümü durdurmaz, kırmızı görünür.
+  windows-tests:
+    name: Çekirdek testleri (Windows)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --no-fail-fast -p gr-core -p gr-api
+
   windows-build:
     name: Windows yükleyici
     needs: core-tests
@@ -53,12 +65,29 @@ jobs:
         continue-on-error: true
         run: |
           $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          function Yaz($t) { $t | Tee-Object -Append $env:GITHUB_STEP_SUMMARY }
           & $mp -SignatureUpdate | Out-Host
+          # GitHub makinesinde bulut koruması kapalı gelir; ev bilgisayarındaki gibi açılır (dosya gönderilmez)
+          Set-MpPreference -MAPSReporting Advanced -CloudBlockLevel High -SubmitSamplesConsent NeverSend
+          foreach ($i in 1..6) {
+            & $mp -ValidateMapsConnection | Out-Host
+            $bulut = $LASTEXITCODE -eq 0
+            if ($bulut) { break }
+            Start-Sleep 10
+          }
+          Yaz "Defender: imza $((Get-MpComputerStatus).AntivirusSignatureVersion), bulut bağlantısı $(if ($bulut) { 'var' } else { 'yok' })"
+          # Zararsız EICAR deneme dosyası yakalanmazsa "temiz" sonucu da anlamsızdır
+          $deneme = "$env:RUNNER_TEMP\eicar.com"
+          [IO.File]::WriteAllText($deneme, 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*')
+          & $mp -Scan -ScanType 3 -File $deneme -DisableRemediation | Out-Null
+          $calisiyor = $LASTEXITCODE -eq 2
+          Remove-Item $deneme -ErrorAction SilentlyContinue
+          if (-not $calisiyor) { Yaz 'Defender: deneme dosyası yakalanmadı, tarama geçersiz'; exit 1 }
           $files = @(Get-ChildItem target/release/bundle/nsis/*) + @(Get-Item target/release/gr-343.exe)
           $bad = 0
           foreach ($f in $files) {
             & $mp -Scan -ScanType 3 -File $f.FullName -DisableRemediation | Out-Host
-            "Defender: $($f.Name) çıkış kodu $LASTEXITCODE (0 = temiz)" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+            Yaz "Defender: $($f.Name) çıkış kodu $LASTEXITCODE (0 = temiz)"
             if ($LASTEXITCODE -ne 0) { $bad++ }
           }
           exit $bad
