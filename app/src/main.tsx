@@ -357,6 +357,7 @@ function Settings({ t, lang, setLang, onClose }: { t: Strings; lang: Lang; setLa
       <button class="link" onClick={() => void openReleases()}>
         {t.checkUpdates}
       </button>
+      <p class="note legal">ΓR-343 {__APP_VERSION__} beta, © 2026–2027 BurkaX-0. {t.licenseLine}</p>
       <button onClick={onClose}>{t.close}</button>
     </div>
   );
@@ -387,7 +388,7 @@ function App() {
         <span>{units === "us" ? t.unitsUs : t.unitsSi}</span>
         <span>{t.atmosphere}</span>
         <button class="status-btn" aria-expanded={showSettings} onClick={() => setShowSettings((s) => !s)}>{t.settings}</button>
-        <span>ΓR-343 {__APP_VERSION__}</span>
+        <span>ΓR-343 {__APP_VERSION__} beta</span>
       </footer>
     </div>
   );

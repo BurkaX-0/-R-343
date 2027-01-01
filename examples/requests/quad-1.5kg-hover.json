@@ -1,0 +1,55 @@
+{
+ "project": "quad-1.5kg-hover.gr343",
+ "steps": [
+  {
+   "cmd": "copter",
+   "args": {
+    "drive": {
+     "motor": {
+      "kv": 920,
+      "rm": 115,
+      "i0": 0.5,
+      "v0": 10,
+      "iMax": 20,
+      "mass": 56,
+      "gear": 1
+     },
+     "prop": {
+      "diameter": 10,
+      "pitch": 4.7,
+      "blades": 2,
+      "family": "slowfly",
+      "width": 1,
+      "table": "",
+      "geometry": ""
+     },
+     "escA": 30,
+     "count": 4
+    },
+    "battery": {
+     "chemistry": "lipo",
+     "series": 3,
+     "parallel": 1,
+     "cellAh": 5,
+     "cRate": 45,
+     "temp": 25
+    },
+    "env": {
+     "altitude": 0,
+     "deltaT": 0,
+     "avionics": 5,
+     "reserve": 0.2
+    },
+    "mass": 1.5,
+    "coaxial": false,
+    "spacing": 0.3,
+    "cda": 0.02
+   },
+   "expect": {
+    "hover.time": 840.29,
+    "hover.power": 179.53,
+    "tw": 2.6722
+   }
+  }
+ ]
+}

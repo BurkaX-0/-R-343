@@ -6,6 +6,9 @@ First public beta, for Windows and Linux.
 
 - Help for every page: press `?` next to the page name or F1. It lists the steps, the choices that matter for a correct result, and how to read it.
 - Clearer errors: what went wrong, whether the numbers on screen are old, and a button that takes you to the field.
+- Expected-error badges next to the results, and a note where a result has not been compared with measurements.
+- Aircraft with viscous polars solve two to four times faster.
+- Licensed under GPL-3.0-or-later.
 - New start screen with recent projects and three example aircraft.
 - Propeller model fitted to 149 propellers measured at UIUC, in 18 blade families.
 - Maximum lift corrected against wind-tunnel data; wing results compared with NACA TN 1270.

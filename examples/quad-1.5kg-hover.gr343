@@ -1,0 +1,45 @@
+{
+ "format": "GR-343 project",
+ "version": 1,
+ "name": "1.5 kg quadcopter",
+ "vehicle": "multirotor",
+ "fields": {
+  "copter.mass": "1.5",
+  "lift.prop": {
+   "diameter": "10",
+   "pitch": "4.7",
+   "blades": "2",
+   "family": "slowfly",
+   "width": "1",
+   "calib": false,
+   "cRpm": "",
+   "cThrust": "",
+   "cPower": "",
+   "table": "",
+   "geometry": ""
+  },
+  "lift.motor": {
+   "name": "",
+   "kv": "920",
+   "rm": "115",
+   "i0": "0.5",
+   "v0": "10",
+   "iMax": "20",
+   "mass": "56",
+   "gear": "1"
+  },
+  "lift.esc": {
+   "a": "30",
+   "r": ""
+  },
+  "bat": {
+   "chemistry": "lipo",
+   "series": "3",
+   "parallel": "1",
+   "cellAh": "5",
+   "cRate": "45",
+   "rCell": "",
+   "temp": "25"
+  }
+ }
+}

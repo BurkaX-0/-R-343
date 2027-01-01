@@ -9,6 +9,8 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // examples/ klasörü app/ dışında
+    fs: { allow: [".."] },
     // Tarayıcıda geliştirme: hesap komutları gr-api devserver'a gider
     proxy: { "/api": "http://127.0.0.1:1421" },
   },

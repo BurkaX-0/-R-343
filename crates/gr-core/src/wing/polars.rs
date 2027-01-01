@@ -76,8 +76,16 @@ impl PolarTable {
             }
         };
         let left = rest(&mut pts);
-        if pts.len() >= 3 && left.len() > 1 {
-            add(&mut pts, 190, &left, &opts);
+        // Son iki noktada eğim düşmüşse tepe zaten bulunmuştur
+        let k = pts.len();
+        let rising = k >= 2 && (pts[k - 1].1 - pts[k - 2].1) / (pts[k - 1].0 - pts[k - 2].0) > 0.06;
+        if k >= 3 && left.len() > 1 && rising {
+            // Çözülmüş iki açı geriden başlanır ki ilk çözüm tutsun
+            let last = pts[pts.len() - 1].0;
+            let from: Vec<f64> = alphas.iter().copied().filter(|a| *a >= last - 2.0).collect();
+            let mut more = vec![];
+            add(&mut more, 190, &from, &opts);
+            pts.extend(more.into_iter().filter(|q| q.0 > last));
         }
         // Yüksek kamberli profilde düşük Re'de patlayan kabarcık kalibre sabitle
         // çözülemeyebilir; XFOIL sabitiyle bulunan tam tablo, hiç tablo

@@ -6,7 +6,7 @@ default-members = ["crates/gr-core", "crates/gr-api"]
 
 [workspace.package]
 edition = "2021"
-license = "UNLICENSED"
+license = "GPL-3.0-or-later"
 
 # Boyut bütçesi: en küçük ikili dosya
 [profile.release]

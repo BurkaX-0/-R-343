@@ -2,6 +2,7 @@
   "name": "gr-343-app",
   "private": true,
   "version": "0.9.1",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "vite",

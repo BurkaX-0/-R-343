@@ -28,6 +28,9 @@
     "active": true,
     "targets": ["nsis", "deb", "rpm"],
     "category": "Education",
+    "license": "GPL-3.0-or-later",
+    "resources": { "../../LICENSE": "LICENSE.txt" },
+    "copyright": "© 2026–2027 BurkaX-0",
     "shortDescription": "Wing, propeller and propulsion analysis",
     "longDescription": "Aerodynamics and electric propulsion analysis for fixed-wing, multirotor and VTOL aircraft.",
     "icon": [

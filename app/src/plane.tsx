@@ -1,6 +1,6 @@
 // Uçak çalışma alanı: kanat + yatay kuyruk + dikey kuyruk tek VLM'de,
 // denge (trim), nötr nokta, statik pay ve yanal-yönsel türevler.
-import { SolveError } from "./notice";
+import { Bands, SolveError } from "./notice";
 import { useEffect, useState } from "preact/hooks";
 import { fieldValue, useDocVersion, useField } from "./project";
 import { Num, NumV, parseNum, Quantity, useQ } from "./unitsys";
@@ -449,9 +449,11 @@ export function PlaneWorkspace({ t, wingRows, onWingRows, active }: { t: Strings
               resetLabel={t.resetView}
             />
             <ColorBar stops={stops} lo={cLo} hi={cHi} unit={heatOn ? "W/(m²·K)" : "ΔCp"} digits={heatOn ? 0 : 2} />
+            {heatOn && <Bands t={t} untested={t.bandHeat3d} />}
             {(heatOn || view.lines) && <p class="note">{heatOn ? t.heat3dNote : ""} {view.lines ? t.lines3dNote : ""}</p>}
             {res.warnings.includes("statically_unstable") && <p class="error">{t.warnUnstable}</p>}
             {res.warnings.includes("directionally_unstable") && <p class="error">{t.warnDirUnstable}</p>}
+            <Bands t={t} items={[t.bandSlope, t.bandPlane]} />
             <h3>{t.fixedTrim}</h3>
             {res.trim ? (
               <dl class="readout big four">

@@ -1,6 +1,8 @@
 # Veri kaynakları
 
-Kodun lisansı bu verileri kapsamaz.
+Kod GPL-3.0-or-later lisanslıdır ([LICENSE](LICENSE)). O lisans aşağıdaki verileri kapsamaz: her kaynağın kendi koşulları ve atıfları geçerlidir.
+
+*The code licence (GPL-3.0-or-later) does not cover the data below; each source keeps its own terms and credits.*
 
 - **Profil koordinatları:** [UIUC Airfoil Coordinates Database](https://m-selig.ae.illinois.edu/ads/coord_database.html), Michael Selig, Illinois Üniversitesi; [AeroSandbox](https://github.com/peterdsharpe/AeroSandbox) (MIT) derlemesi üzerinden. Dosya başlıkları ve tasarımcı atıfları korunur. Kaynak sayfa genel bir lisans belirtmiyor; bazı profiller CC BY 4.0'dır.
 - **Pervane ölçümleri:** J.B. Brandt, R.W. Deters, G.K. Ananda, O.D. Dantsker, M.S. Selig, *UIUC Propeller Database*, Vols 1–4, University of Illinois at Urbana-Champaign, https://m-selig.ae.illinois.edu/props/propDB.html, erişim 2027-01-01. Kaynak sayfa lisans belirtmiyor, atıf istiyor. Uygulamaya ölçüm gömülmez: `blades.rs`, Vol. 1–2 ölçümlerine uydurulmuş model sabitlerini ve aile ortalaması pala biçimlerini içerir. Altı pervanenin tabloları yalnız testlerdedir (`crates/gr-core/tests/data/uiuc`; arşivin özgün dosyalarıyla karşılaştırıldı).

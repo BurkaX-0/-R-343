@@ -1,5 +1,5 @@
 // Performans: uçağın sürükleme poları + itki sistemi → hız zarfı, tırmanma, süre, kalkış.
-import { SolveError } from "./notice";
+import { Bands, SolveError } from "./notice";
 import { call } from "./api";
 import { Strings } from "./i18n";
 import { fieldValue, useDocVersion, useField } from "./project";
@@ -171,6 +171,7 @@ export function PerformanceWorkspace({ t, active }: { t: Strings; active: boolea
               <dt>{t.longestTime}</dt>
               <dd>{clock(res.bestTime?.value)}</dd>
             </dl>
+            <Bands t={t} untested={t.bandPerf} />
             <Warnings t={t} list={res.warnings} />
             <div class="grid2">
               <dl class="readout">

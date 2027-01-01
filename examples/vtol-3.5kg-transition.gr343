@@ -1,0 +1,92 @@
+{
+ "format": "GR-343 project",
+ "version": 1,
+ "name": "3.5 kg VTOL",
+ "vehicle": "vtol",
+ "fields": {
+  "wing.rows": [
+   {
+    "y": "0",
+    "chord": "0.30",
+    "offset": "0",
+    "dihedral": "3",
+    "twist": "0",
+    "airfoil": "clarky"
+   },
+   {
+    "y": "1.0",
+    "chord": "0.20",
+    "offset": "0.025",
+    "dihedral": "3",
+    "twist": "-2",
+    "airfoil": "clarky"
+   }
+  ],
+  "plane.massText": "3.5",
+  "plane.xRefText": "0.11",
+  "plane.speed": "17",
+  "lift.prop": {
+   "diameter": "11",
+   "pitch": "4.7",
+   "blades": "2",
+   "family": "slowfly",
+   "width": "1",
+   "calib": false,
+   "cRpm": "",
+   "cThrust": "",
+   "cPower": "",
+   "table": "",
+   "geometry": ""
+  },
+  "lift.motor": {
+   "name": "",
+   "kv": "880",
+   "rm": "40",
+   "i0": "0.9",
+   "v0": "10",
+   "iMax": "50",
+   "mass": "150",
+   "gear": "1"
+  },
+  "lift.esc": {
+   "a": "60",
+   "r": ""
+  },
+  "fwd.prop": {
+   "diameter": "11",
+   "pitch": "7",
+   "blades": "2",
+   "family": "electric",
+   "width": "1",
+   "calib": false,
+   "cRpm": "",
+   "cThrust": "",
+   "cPower": "",
+   "table": "",
+   "geometry": ""
+  },
+  "fwd.motor": {
+   "name": "",
+   "kv": "800",
+   "rm": "50",
+   "i0": "0.7",
+   "v0": "10",
+   "iMax": "45",
+   "mass": "140",
+   "gear": "1"
+  },
+  "fwd.esc": {
+   "a": "50",
+   "r": ""
+  },
+  "bat": {
+   "chemistry": "lipo",
+   "series": "4",
+   "parallel": "1",
+   "cellAh": "10",
+   "cRate": "45",
+   "rCell": "",
+   "temp": "25"
+  }
+ }
+}

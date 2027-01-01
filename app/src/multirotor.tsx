@@ -1,5 +1,5 @@
 // Multirotor (ve VTOL kaldırma sistemi): askı, ileri uçuş, süre, uyarılar, parça önerisi.
-import { SolveError } from "./notice";
+import { Bands, SolveError } from "./notice";
 import { useState } from "preact/hooks";
 import { call } from "./api";
 import { Strings } from "./i18n";
@@ -169,6 +169,7 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
               <dt>{t.hoverPower}</dt>
               <dd>{res.hover ? `${n(res.hover.power, 0)} W` : "—"}</dd>
             </dl>
+            {prop.table.trim() ? <Bands t={t} items={[t.bandTable]} /> : prop.calib && prop.cRpm.trim() && prop.cThrust.trim() ? <Bands t={t} items={[t.bandCalibrated, t.bandTemp]} /> : <Bands t={t} items={[t.bandHoverPower, t.bandHoverTime, t.bandTemp]} />}
             <Warnings t={t} list={res.warnings} />
             <div class="grid2">
               <dl class="readout">
@@ -208,7 +209,7 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
                 <dd>{n(res.battery.energy, 0)} Wh</dd>
               </dl>
             </div>
-            <p class="note">{t.copterAccuracy}</p>
+            <p class="note no-screen">{t.copterAccuracy}</p>
             <div class="grid2">
               {f.length > 1 && !vtol && (
                 <>

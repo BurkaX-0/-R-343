@@ -29,6 +29,10 @@ Sürüm 0.9.1 (beta). Ücretsizdir, çevrimdışı çalışır, Türkçe ve İng
 
 Windows yükleyicisi imzalı olmadığı için SmartScreen uyarı verebilir: *Ek bilgi*, sonra *Yine de çalıştır*. Linux'ta `sudo apt install ./GR-343_0.9.1_amd64.deb` ya da `sudo dnf install ./GR-343-0.9.1-1.x86_64.rpm` komutunu kullanın.
 
+## 30 saniyede deneyin
+
+Giriş ekranında *Örnekle başla* altından **1,5 kg quadcopter**'ı seçin: askı süresi 14:00 dk, itki/ağırlık 2,67 görmelisiniz. 2 kg eğitim uçağı ve geçişli bir VTOL de orada. Proje dosyaları, beklenen sonuçlar ve onları denetleyen test [examples](examples) klasöründedir.
+
 ## Neler yapar
 
 - **Profil:** 2174 profil ve NACA üretici, viskoz analiz, polar, flap, akış ve ısı görünümü, CAD için DXF
@@ -49,16 +53,20 @@ Her sayfadaki `?` düğmesi, izlenecek sırayı ve doğru sonuç için önemli s
 
 Sonuçlar ölçümlerle ve yerleşik programlarla karşılaştırılır; denetimlerin çoğu her değişiklikte çalışır.
 
-| Model | Karşılaştırma | Fark |
-|---|---|---|
-| Profil, viskoz | XFOIL, NACA 0012 ve 2412, Re 10⁶ | Cd ≤ %1,7; Cl ≤ 0,007 |
-| Profil, düşük Re | UIUC rüzgâr tüneli, E387 ve Clark-Y, Re 2–3·10⁵ | Cl ortalama 0,04–0,06; Cd %3–6 |
-| Profil, Cl max | NACA TR 824, 13 profil, Re 9·10⁶ | ortalama %8; NACA 0009'da %25 fazla |
-| Kanat | NACA TN 1270, üç kanat | en iyi L/D %4–8, taşıma eğimi %2–8, CL max %2–19 fazla |
-| Uçak | AeroSandbox girdap ağı | CL %0,15; nötr nokta %0,5 MAC; türevler ≤ %4 |
-| UIUC'de ölçülmüş pervane | 149 pervane, bütün devirler | %1–4 |
-| Pervane, başka boyutlar | sırayla dışarıda bırakılan 137 ölçülmüş pervane | ortalama itki %6, güç %8; en kötü %37 ve %64 |
-| Multirotor askısı | beş ölçülmüş uçuş, motor ve pervane test edilmeden | güç −%19 … +%17, süre −%10 … +%18 |
+| Model | Karşılaştırma | Kapsam ve ayarlar | Fark | CI'da bloklayıcı test |
+|---|---|---|---|---|
+| Profil, viskoz | XFOIL 6.99 | NACA 0012, 2412; Re 10⁶, Ncrit 9, 160 düğüm | Cd ≤ %1,7; Cl ≤ 0,007 | evet, `gr-core/tests/xfoil_viscous.rs` |
+| Profil, düşük Re | UIUC rüzgâr tüneli | E387, Clark-Y; Re 2–3·10⁵, Ncrit 9, 160 düğüm | Cl ortalama 0,04–0,06; Cd %3–6 | evet, `gr-core/tests/wind_tunnel.rs` |
+| Profil, Cl max | NACA TR 824 | 13 profil; Re 9·10⁶, Ncrit 9, 160 düğüm | ortalama %8; NACA 0009'da %25 fazla | profillerin 3'ü, aynı dosya |
+| Kanat | NACA TN 1270 | açıklık oranı 8–12; Re 2,9–4,3·10⁶, yarım kanatta 24 istasyonlu taşıma çizgisi | en iyi L/D %4–8, taşıma eğimi %2–8, CL max %2–19 fazla | 3 kanattan 1'i, `gr-api/tests/wind_tunnel.rs`; diğerleri elle çalıştırılır |
+| Uçak | AeroSandbox girdap ağı | viskoz olmayan, Re yok; karşılaştırma ağı 8 × 14 – 16 × 10 | CL %0,15; nötr nokta %0,5 MAC; türevler ≤ %4 | evet, `gr-core/tests/plane_vlm.rs` |
+| UIUC'de ölçülmüş pervane | UIUC rüzgâr tüneli | 149 pervane, 2,5–19 inç, 1.300–27.000 dev/dak | %1–4 | 6 pervane, `gr-core/tests/propeller_uiuc.rs` |
+| Pervane, başka boyutlar | UIUC, her boyut sırayla dışarıda | 137 pervane, aynı aralık | ortalama itki %6, güç %8; en kötü %37 ve %64 | hayır, `prop_fit` ile elle |
+| Multirotor askısı | beş ölçülmüş uçuş | 2,2–2,7 kg hexacopter ve 9,3 kg quadcopter; motor ve pervane test edilmeden | güç −%19 … +%17, süre −%10 … +%18 | evet, sınırlar ±%20 ve ±%19, `gr-core` birim testi `measured_hover_flights` |
+| Yüzey ısı taşınımı | düz levha ve durma noktası bağıntıları | tutunmuş akış, kuru hava | %1–3; profil ölçümüyle karşılaştırılmadı | evet, `airfoil/field.rs` birim testleri |
+| Sabit kanat performansı | Anderson CP-1 örneği | ders kitabı örneği | ≤ %2 | evet, `gr-core` birim testi `anderson_cp1` |
+
+Bir profil noktası, Newton adımı 10⁻⁴'ün ve artık 10⁻⁶'nın altına 80 yinelemede inerse yakınsamış sayılır; diğer noktalar kullanılmaz. “Bloklayıcı”, test geçmeden yükleyici derlenmediği anlamına gelir. Testlerdeki sınırlar burada yazan farklardan biraz geniştir.
 
 Motor sıcaklığı kaba bir kestirimdir (±20 °C). Uçuş güvenliği kararlarını yalnızca bu sayılara dayandırmayın.
 
@@ -81,6 +89,8 @@ Yanlış bir sonuç ya da hata mı buldunuz? [Bildirin](https://github.com/Burka
 
 ## Lisans ve veri
 
-Uygulama ücretsiz kullanılabilir. Kod için açık kaynak lisansı henüz seçilmedi. Veri kaynakları ve atıflar: [DATA-LICENSE.md](DATA-LICENSE.md).
+Kod, [GNU Genel Kamu Lisansı sürüm 3 ya da sonrası](LICENSE) ile özgür yazılımdır: kullanabilir, inceleyebilir, değiştirebilir ve paylaşabilirsiniz; paylaştığınız sürümler aynı koşullarla açık kalmalıdır. Garantisi yoktur. Proje dosyalarınız ve sonuçlarınız sizindir.
+
+Profil ve pervane verileri başka kaynaklardandır; kendi koşulları ve atıfları vardır: [DATA-LICENSE.md](DATA-LICENSE.md).
 
 Ad: Γ, taşımanın kaynağı olan sirkülasyondur; 343 m/s, 20 °C'de ses hızıdır.

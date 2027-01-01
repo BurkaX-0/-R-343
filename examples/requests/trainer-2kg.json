@@ -1,0 +1,273 @@
+{
+ "project": "trainer-2kg.gr343",
+ "steps": [
+  {
+   "cmd": "plane_solve",
+   "args": {
+    "surfaces": [
+     {
+      "name": "wing",
+      "kind": "wing",
+      "sections": [
+       {
+        "y": 0,
+        "chord": 0.28,
+        "offset": 0,
+        "dihedral": 3,
+        "twist": 0,
+        "airfoil": "lib:clarky"
+       },
+       {
+        "y": 0.9,
+        "chord": 0.28,
+        "offset": 0,
+        "dihedral": 3,
+        "twist": -1,
+        "airfoil": "lib:clarky"
+       }
+      ],
+      "x": 0,
+      "z": 0,
+      "incidence": 2
+     },
+     {
+      "name": "htail",
+      "kind": "htail",
+      "sections": [
+       {
+        "y": 0,
+        "chord": 0.18,
+        "offset": 0,
+        "dihedral": 0,
+        "twist": 0,
+        "airfoil": "naca:0009"
+       },
+       {
+        "y": 0.31,
+        "chord": 0.15,
+        "offset": 0.02,
+        "dihedral": 0,
+        "twist": 0,
+        "airfoil": "naca:0009"
+       }
+      ],
+      "x": 0.9,
+      "z": 0.03,
+      "incidence": -1
+     },
+     {
+      "name": "fin",
+      "kind": "fin",
+      "sections": [
+       {
+        "y": 0,
+        "chord": 0.2,
+        "offset": 0,
+        "dihedral": 0,
+        "twist": 0,
+        "airfoil": "naca:0009"
+       },
+       {
+        "y": 0.24,
+        "chord": 0.12,
+        "offset": 0.08,
+        "dihedral": 0,
+        "twist": 0,
+        "airfoil": "naca:0009"
+       }
+      ],
+      "x": 0.88,
+      "z": 0.03,
+      "incidence": 0
+     }
+    ],
+    "alphas": [
+     -4,
+     -3,
+     -2,
+     -1,
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14
+    ],
+    "spanAlpha": 0,
+    "flowLines": 0,
+    "beta": 0,
+    "controls": [
+     {
+      "kind": "elevator",
+      "hinge": 0.7,
+      "eta0": 0,
+      "eta1": 1,
+      "deflection": 0
+     },
+     {
+      "kind": "aileron",
+      "hinge": 0.75,
+      "eta0": 0.5,
+      "eta1": 0.95,
+      "deflection": 0
+     },
+     {
+      "kind": "rudder",
+      "hinge": 0.6,
+      "eta0": 0,
+      "eta1": 1,
+      "deflection": 0
+     }
+    ],
+    "speed": 14,
+    "altitude": 0,
+    "viscous": true,
+    "fuselage": {
+     "length": 1.1,
+     "width": 0.1,
+     "height": 0.12,
+     "roundness": 1
+    },
+    "extraCda": 0,
+    "interference": 0.05,
+    "nc": 10,
+    "nHalf": 16,
+    "xRef": 0.112
+   },
+   "expect": {
+    "stability.xNp": 0.14862,
+    "trim.alpha": 6.9276
+   }
+  },
+  {
+   "cmd": "performance",
+   "args": {
+    "aircraft": {
+     "mass": 2,
+     "area": 0.5040000000000001,
+     "span": 1.8,
+     "clMax": 1.1604665917610848,
+     "polar": [
+      [
+       -0.011901811967089648,
+       0.021886406837542022
+      ],
+      [
+       0.07327247789732512,
+       0.0202602394671123
+      ],
+      [
+       0.15842444825516575,
+       0.01934904766699624
+      ],
+      [
+       0.24352816099137592,
+       0.019889152582930492
+      ],
+      [
+       0.32855769269063756,
+       0.021841790867937638
+      ],
+      [
+       0.41348714253389596,
+       0.02481346543600044
+      ],
+      [
+       0.4982906401879983,
+       0.02871502733219622
+      ],
+      [
+       0.5829423536860497,
+       0.03348520710516229
+      ],
+      [
+       0.6674164972960793,
+       0.039151951934462914
+      ],
+      [
+       0.7516873393756246,
+       0.045813658590490164
+      ],
+      [
+       0.8357292102098347,
+       0.05353658690933734
+      ],
+      [
+       0.9195165098307265,
+       0.06214296917148862
+      ],
+      [
+       1.0030237158151674,
+       0.07154902926350142
+      ],
+      [
+       1.0862253910592625,
+       0.08189738901050661
+      ],
+      [
+       1.1690961915267373,
+       0.09612532840692042
+      ]
+     ],
+     "clAlpha": 4.869151568735975
+    },
+    "drive": {
+     "motor": {
+      "kv": 850,
+      "rm": 60,
+      "i0": 0.7,
+      "v0": 10,
+      "iMax": 40,
+      "mass": 120,
+      "gear": 1
+     },
+     "prop": {
+      "diameter": 11,
+      "pitch": 7,
+      "blades": 2,
+      "family": "electric",
+      "width": 1,
+      "table": "",
+      "geometry": ""
+     },
+     "escA": 40,
+     "count": 1
+    },
+    "battery": {
+     "chemistry": "lipo",
+     "series": 3,
+     "parallel": 1,
+     "cellAh": 4,
+     "cRate": 45,
+     "temp": 25
+    },
+    "env": {
+     "altitude": 0,
+     "deltaT": 0,
+     "avionics": 5,
+     "reserve": 0.2
+    },
+    "mu": 0.04,
+    "headwind": 0,
+    "handLaunch": 0,
+    "nPos": 3.8,
+    "nNeg": 1.5,
+    "gust": 7.62,
+    "bank": 45
+   },
+   "expect": {
+    "vStall": 7.3993,
+    "vMax": 24.308
+   }
+  }
+ ]
+}

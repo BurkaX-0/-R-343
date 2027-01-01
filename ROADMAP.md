@@ -148,4 +148,4 @@ Açık:
 - Multirotor gücü −%19…+%17: kalan fark bilinmeyen motor sabitleri, aviyonik tüketimi ve pervane markası; motor + pervane test düzeneği ölçümü gerekli
 - DXF ezdxf denetiminden geçti, SolidWorks'te açılarak denenmedi; flaplı profilde menteşe köşesi spline'da yuvarlanır (1000 mm veterde 20° flap için ≈ 0,6 mm)
 - Ters profil tasarımı, 3B panel yöntemi, tilt-rotor
-- Depo sahibinde: lisans seçimi, GitHub Pages'i açma, deponun adını GR-343 yapma, kod imzalama sertifikası, güncelleyici imza anahtarı
+- Depo sahibinde: GitHub Pages'i açma, deponun adını GR-343 yapma, kod imzalama sertifikası, güncelleyici imza anahtarı

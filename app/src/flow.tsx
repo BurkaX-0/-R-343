@@ -1,6 +1,6 @@
 // Akış görselleştirme: profil çevresinde hız / basınç / sıcaklık alanı,
 // akış çizgileri ve yüzey boyunca ısı taşınımı.
-import { SolveError } from "./notice";
+import { Bands, SolveError } from "./notice";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { AirfoilData } from "./api";
 import { Strings } from "./i18n";
@@ -188,6 +188,7 @@ export function FlowView({ t, foil, alpha, active }: { t: Strings; foil: Airfoil
             <dt>{t.heatLoss}</dt>
             <dd>{h.loss != null ? `${h.loss.toFixed(0).replace("-", "−")} W/m` : "—"}</dd>
           </dl>
+          <Bands t={t} untested={t.bandHeat} />
           <p class="note">{t.heatNote}</p>
         </>
       )}

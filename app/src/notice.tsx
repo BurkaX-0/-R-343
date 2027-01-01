@@ -52,3 +52,18 @@ export function SolveError({ t, error, stale }: { t: Strings; error: string; sta
     </Notice>
   );
 }
+
+/** Sonuçların yanında beklenen fark. Ölçümle sınanmamış sonuçta bunu söyler;
+ *  tıklanınca sayfa yardımı açılır. */
+export function Bands({ t, items, untested }: { t: Strings; items?: string[]; untested?: string }) {
+  return (
+    <div class="bands">
+      <span>{items ? t.bandTitle : t.bandUntestedTitle}</span>
+      {(items ?? [untested!]).map((x) => (
+        <button key={x} class={items ? "band" : "band open"} title={t.errPageHelp} onClick={openHelp}>
+          {x}
+        </button>
+      ))}
+    </div>
+  );
+}

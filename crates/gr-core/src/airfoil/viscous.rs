@@ -447,17 +447,22 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
     // Bir açıyı çöz; yakınsamazsa: (1) soğuk başlangıç, (2) son yakınsamış
     // açıdan ara adımlarla (yarıya bölerek) ilerle.
     let solve_robust = |alpha: f64, warm: Option<&(f64, ViscousState)>, quick: bool| -> Result<ViscousResult, ViscousError> {
-        let first = solve_viscous_from(airfoil, alpha, opts, warm.map(|w| &w.1));
+        // Komşu açıdan başlayan çözüm ya ~30 adımda yakınsar ya da hiç; tablo
+        // kurarken umutsuz açıda bekleme
+        let short = ViscousOptions { max_iter: if quick { 40.min(opts.max_iter) } else { opts.max_iter }, ..opts.clone() };
+        let first = solve_viscous_from(airfoil, alpha, &short, warm.map(|w| &w.1));
         if matches!(&first, Ok(r) if r.converged) {
             return first;
         }
-        let cold = solve_viscous_from(airfoil, alpha, opts, None);
+        // (Re > 2·10⁶'da soğuk çözüm daha çok adım ister)
+        let trial = ViscousOptions { max_iter: if quick && opts.re < 2e6 { 60.min(opts.max_iter) } else { opts.max_iter }, ..opts.clone() };
+        let cold = solve_viscous_from(airfoil, alpha, &trial, None);
         if matches!(&cold, Ok(r) if r.converged) {
             return cold;
         }
         // Laminer kabarcıklı durumlar: ters modlu ilk tahminle soğuk başlangıç
         let alt = ViscousOptions { alt_strategy: true, ..opts.clone() };
-        let cold_alt = solve_viscous_from(airfoil, alpha, &alt, None);
+        let cold_alt = solve_viscous_from(airfoil, alpha, &ViscousOptions { alt_strategy: true, ..trial }, None);
         if matches!(&cold_alt, Ok(r) if r.converged) {
             return cold_alt;
         }
@@ -544,11 +549,14 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
                 fails += 1; // başlangıç aranırken denendi, yakınsamadı
                 continue;
             }
-            if opts.give_up > 0 && fails >= opts.give_up {
+            // Negatif taraf yalnız kuyrukta ve dalışta kullanılır: iki denemede bırak
+            let down = opts.give_up > 2 && warm.as_ref().is_some_and(|w| alphas[i] < w.0.min(0.0));
+            let limit = if down { 2 } else { opts.give_up };
+            if opts.give_up > 0 && fails >= limit {
                 out[i] = Some(Err(ViscousError::NotAttempted));
                 continue;
             }
-            let r = solve_robust(alphas[i], warm.as_ref(), warm.is_some() && fails + 1 < opts.give_up);
+            let r = solve_robust(alphas[i], warm.as_ref(), opts.give_up > 0 && warm.is_some() && (down || fails + 1 < limit));
             if let Ok(v) = &r {
                 if v.converged {
                     warm = Some((alphas[i], v.state.clone()));

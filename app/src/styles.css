@@ -218,6 +218,15 @@ button { font: inherit; color: inherit; }
 .note { color: var(--ink-2); font-size: var(--t-1); margin: 0; }
 .error { color: var(--test-text); }
 
+/* Beklenen fark rozetleri */
+.bands { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--t-1); color: var(--ink-2); }
+.bands > span { margin-right: 2px; }
+.band { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--ink-2); border-radius: 2px; padding: 1px 8px; cursor: pointer; text-align: left; }
+.band.open { border-style: dashed; }
+.band:hover { border-color: var(--ink); background: var(--film); }
+.no-screen { display: none; }
+.settings .legal { margin: 14px 0; }
+
 /* Hata kutusu: ne oldu, ne yapmalı */
 .notice { max-width: 620px; background: #fff; border: 1px solid var(--rule); border-left: 4px solid var(--test); padding: 14px 18px; }
 .notice strong { font-size: var(--t1); font-weight: 650; }
@@ -360,6 +369,7 @@ table.results th:first-child, table.results td:first-child { text-align: left; }
   @page { size: A4; margin: 14mm; }
   html, body, #app, .frame, .module, .module-body, .workspace, .plots, .inputs, .tab-panel { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
   .tab-panel[hidden]:not([data-seen]), .status, .settings, .help, .tabs, .module header, .btnrow, .filebtn:not([aria-checked="true"]), .plain, .primary, .link, .phase-head button, details:not([open]) { display: none !important; }
+  .no-screen { display: block; }
   .print-head { display: block; border-bottom: 1px solid var(--ink); margin-bottom: 6mm; }
   .print-head h1 { font-size: 18pt; margin: 0; }
   .print-head p { margin: 1mm 0 3mm; color: var(--ink-2); }

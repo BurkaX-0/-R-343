@@ -1,5 +1,5 @@
 // Kanat çalışma alanı: bölüm tablosu, planform ve 3D görünüm, VLM sonuçları.
-import { SolveError } from "./notice";
+import { Bands, SolveError } from "./notice";
 import { useEffect, useState } from "preact/hooks";
 import { useDocVersion, useField } from "./project";
 import { Num, NumV, parseNum, Quantity, useQ } from "./unitsys";
@@ -460,6 +460,7 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
                 <dd>{viscousRes ? num(cur.cl / (cur.cd ?? cur.cdi), 1) : cur.e == null ? "—" : num(cur.e, 3)}</dd>
               </dl>
             )}
+            <Bands t={t} items={viscousRes ? [t.bandSlope, t.bandClMax, t.bandLd] : [t.bandSlope, t.bandInviscid]} />
             {viscousRes && cur && (
               <p class="note">
                 CDi {num(cur.cdi, 5)}, {t.profileDrag} {num(cur.cdv ?? 0, 5)}

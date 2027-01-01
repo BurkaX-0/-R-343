@@ -3,3 +3,4 @@ node_modules/
 dist/
 graphify-out/
 *.log
+app/src-tauri/gen/

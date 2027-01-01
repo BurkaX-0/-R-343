@@ -1,5 +1,5 @@
 // İtki sekmesi: tek motor–pervane hattı, gaz tablosu, hıza göre itki, pervane eğrileri.
-import { SolveError } from "./notice";
+import { Bands, SolveError } from "./notice";
 import { Strings } from "./i18n";
 import { useDocVersion, useField } from "./project";
 import { Plot, Series } from "./plot";
@@ -75,6 +75,7 @@ export function PropulsionWorkspace({ t, active }: { t: Strings; active: boolean
               <dt>{t.rpm}</dt>
               <dd>{n(res.full.rpm, 0)}</dd>
             </dl>
+            {prop.res && <Bands t={t} items={[t[`band_${prop.res.source}`], t.bandTemp]} />}
             <p class="note">
               {q.f("force", res.full.thrustTotal, 2)}. {t.motorEff} {n(res.full.etaMotor * 100, 0)} %. {t.batteryVoltage} {n(res.full.vBatt, 1)} V. {t.motorTemp} ≈ {q.f("temp", res.full.motorTemp, 0)} (±{q.u("temp") === "°C" ? "20 °C" : "36 °F"}). {t.fullTime} {clock(res.timeFull)}. {t.batteryEnergy} {n(res.battery.energy, 0)} Wh.
             </p>

@@ -1,5 +1,5 @@
 // Görev: fazların listesi, enerji bütçesi, batarya durumu.
-import { SolveError } from "./notice";
+import { Bands, SolveError } from "./notice";
 import { Strings } from "./i18n";
 import { useDocVersion, useField } from "./project";
 import { Plot } from "./plot";
@@ -168,6 +168,7 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
               <dt>{t.batteryLeft}</dt>
               <dd>{n(Math.max(0, res.socEnd) * 100, 0)} %</dd>
             </dl>
+            <Bands t={t} untested={t.bandMission} />
             {res.phases.map((r, i) => r.status !== "ok" && <p key={i} class="error">{`${i + 1}. ${t[`ph_${kindAt(i)}`]}: ${(t as unknown as Record<string, string>)[`ms_${r.status}`]}`}</p>)}
             <Warnings t={t} list={res.warnings} />
             {res.ok && <p class="note">{t.missionOk}</p>}

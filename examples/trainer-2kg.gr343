@@ -1,0 +1,91 @@
+{
+ "format": "GR-343 project",
+ "version": 1,
+ "name": "2 kg trainer",
+ "vehicle": "fixed",
+ "fields": {
+  "airfoil.source": "lib",
+  "airfoil.libId": "clarky",
+  "airfoil.reText": "250000",
+  "wing.rows": [
+   {
+    "y": "0",
+    "chord": "0.28",
+    "offset": "0",
+    "dihedral": "3",
+    "twist": "0",
+    "airfoil": "clarky"
+   },
+   {
+    "y": "0.9",
+    "chord": "0.28",
+    "offset": "0",
+    "dihedral": "3",
+    "twist": "-1",
+    "airfoil": "clarky"
+   }
+  ],
+  "wing.method": "llt",
+  "wing.speed": 14,
+  "plane.massText": "2.0",
+  "plane.speed": "14",
+  "plane.xRefText": "0.112",
+  "plane.ht": {
+   "on": true,
+   "span": "0.62",
+   "root": "0.18",
+   "tip": "0.15",
+   "sweep": "0.02",
+   "x": "0.90",
+   "z": "0.03",
+   "incidence": "-1",
+   "dihedral": "0",
+   "airfoil": "0009"
+  },
+  "plane.vt": {
+   "on": true,
+   "span": "0.24",
+   "root": "0.20",
+   "tip": "0.12",
+   "sweep": "0.08",
+   "x": "0.88",
+   "z": "0.03",
+   "incidence": "0",
+   "dihedral": "0",
+   "airfoil": "0009"
+  },
+  "plane.viscous": true,
+  "fwd.prop": {
+   "diameter": "11",
+   "pitch": "7",
+   "blades": "2",
+   "family": "electric",
+   "width": "1",
+   "calib": false,
+   "cRpm": "",
+   "cThrust": "",
+   "cPower": "",
+   "table": "",
+   "geometry": ""
+  },
+  "fwd.motor": {
+   "name": "",
+   "kv": "850",
+   "rm": "60",
+   "i0": "0.7",
+   "v0": "10",
+   "iMax": "40",
+   "mass": "120",
+   "gear": "1"
+  },
+  "bat": {
+   "chemistry": "lipo",
+   "series": "3",
+   "parallel": "1",
+   "cellAh": "4",
+   "cRate": "45",
+   "rCell": "",
+   "temp": "25"
+  }
+ }
+}

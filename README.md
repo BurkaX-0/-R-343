@@ -29,6 +29,10 @@ Version 0.9.1 (beta). Free, works offline, in English and Turkish.
 
 The Windows installer is not code-signed, so SmartScreen may warn you: choose *More info*, then *Run anyway*. On Linux, run `sudo apt install ./GR-343_0.9.1_amd64.deb` or `sudo dnf install ./GR-343-0.9.1-1.x86_64.rpm`.
 
+## Try it in 30 seconds
+
+On the start screen, choose **1.5 kg quadcopter** under *Start from an example*: you should see a hover time of 14:00 min and a thrust-to-weight of 2.67. A 2 kg trainer and a VTOL with transition are there too. The project files, expected results and the test that checks them are in [examples](examples).
+
 ## What it does
 
 - **Airfoil:** 2174 airfoils and a NACA generator, viscous analysis, polars, flaps, flow and heat view, DXF for CAD
@@ -49,16 +53,20 @@ Every page has a `?` button with the steps to follow and the choices that matter
 
 Results are compared with measurements and with established programs; most of these checks run on every change.
 
-| Model | Compared with | Difference |
-|---|---|---|
-| Airfoil, viscous | XFOIL, NACA 0012 and 2412, Re 10⁶ | Cd ≤ 1.7 %, Cl ≤ 0.007 |
-| Airfoil, low Re | UIUC wind tunnel, E387 and Clark-Y, Re 2–3·10⁵ | Cl 0.04–0.06 on average, Cd 3–6 % |
-| Airfoil, Cl max | NACA TR 824, 13 airfoils, Re 9·10⁶ | 8 % on average; 25 % high on NACA 0009 |
-| Wing | NACA TN 1270, three wings | best L/D 4–8 % high, lift slope 2–8 % high, CL max 2–19 % high |
-| Aircraft | AeroSandbox vortex lattice | CL 0.15 %, neutral point 0.5 % MAC, derivatives ≤ 4 % |
-| Propeller measured at UIUC | 149 propellers, all speeds | 1–4 % |
-| Propeller, other sizes | 137 measured propellers, each left out in turn | thrust 6 %, power 8 % on average; worst 37 % and 64 % |
-| Multirotor hover | five measured flights, motor and propeller untested | power −19 … +17 %, time −10 … +18 % |
+| Model | Compared with | Range and settings | Difference | Blocking test in CI |
+|---|---|---|---|---|
+| Airfoil, viscous | XFOIL 6.99 | NACA 0012, 2412; Re 10⁶, Ncrit 9, 160 nodes | Cd ≤ 1.7 %, Cl ≤ 0.007 | yes, `gr-core/tests/xfoil_viscous.rs` |
+| Airfoil, low Re | UIUC wind tunnel | E387, Clark-Y; Re 2–3·10⁵, Ncrit 9, 160 nodes | Cl 0.04–0.06 on average, Cd 3–6 % | yes, `gr-core/tests/wind_tunnel.rs` |
+| Airfoil, Cl max | NACA TR 824 | 13 airfoils; Re 9·10⁶, Ncrit 9, 160 nodes | 8 % on average; 25 % high on NACA 0009 | 3 of the airfoils, same file |
+| Wing | NACA TN 1270 | aspect ratio 8–12; Re 2.9–4.3·10⁶, lifting line with 24 stations per side | best L/D 4–8 % high, lift slope 2–8 % high, CL max 2–19 % high | 1 of 3 wings, `gr-api/tests/wind_tunnel.rs`; the others run by hand |
+| Aircraft | AeroSandbox vortex lattice | inviscid, no Re; reference mesh 8 × 14 to 16 × 10 | CL 0.15 %, neutral point 0.5 % MAC, derivatives ≤ 4 % | yes, `gr-core/tests/plane_vlm.rs` |
+| Propeller measured at UIUC | UIUC wind tunnel | 149 propellers, 2.5–19 in, 1,300–27,000 rpm | 1–4 % | 6 propellers, `gr-core/tests/propeller_uiuc.rs` |
+| Propeller, other sizes | UIUC, each size left out in turn | 137 propellers, same range | thrust 6 %, power 8 % on average; worst 37 % and 64 % | no, run by hand with `prop_fit` |
+| Multirotor hover | five measured flights | 2.2–2.7 kg hexacopter and a 9.3 kg quadcopter; motor and propeller untested | power −19 … +17 %, time −10 … +18 % | yes, limits ±20 % and ±19 %, `gr-core` unit test `measured_hover_flights` |
+| Surface heat transfer | flat-plate and stagnation-point formulas | attached flow, dry air | 1–3 %; not compared with an airfoil measurement | yes, `gr-core` unit tests in `airfoil/field.rs` |
+| Fixed-wing performance | Anderson CP-1 worked example | textbook case | ≤ 2 % | yes, `gr-core` unit test `anderson_cp1` |
+
+An airfoil point counts as converged when the Newton step is below 10⁻⁴ and the residual below 10⁻⁶, within 80 iterations; other points are not used. “Blocking” means that no installer is built while the test fails. Limits in the tests are slightly wider than the differences listed here.
 
 Motor temperature is a rough estimate (±20 °C). Do not base flight-safety decisions on these numbers alone.
 
@@ -81,6 +89,8 @@ Found a wrong result or a bug? [Open an issue](https://github.com/BurkaX-0/-R-34
 
 ## License and data
 
-The app is free to use. An open-source licence for the code has not been chosen yet. Data sources and credits: [DATA-LICENSE.md](DATA-LICENSE.md).
+The code is free software under the [GNU General Public License, version 3 or later](LICENSE): you may use, study, change and share it, and versions you share must stay open under the same terms. It comes without warranty. Your project files and results are yours.
+
+Airfoil and propeller data come from other sources and have their own terms and credits: [DATA-LICENSE.md](DATA-LICENSE.md).
 
 The name: Γ is circulation, the source of lift; 343 m/s is the speed of sound at 20 °C.
