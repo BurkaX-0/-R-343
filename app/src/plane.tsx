@@ -127,6 +127,7 @@ export function planeRequest(): Record<string, unknown> {
   const alphas = alphaList(F("aFrom", -4), F("aTo", 10), F("aStep", 2), 60);
   const opt = (s: string) => (s.trim() === "" ? undefined : c(s));
   const mass = opt(F("massText", "1.5"));
+  if (mass != null && !(mass > 0)) throw badInput("invalidNumbers");
   // Ixx, Iyy, Izz birlikte verilirse kullanılır; yoksa kestirim
   const given = [inertia.ixx, inertia.iyy, inertia.izz].every((v) => v.trim() !== "" && parseNum(v) > 0);
   return {
@@ -145,7 +146,7 @@ export function planeRequest(): Record<string, unknown> {
     interference: c(extra.interference) / 100,
     nc: 10,
     nHalf: 16,
-    mass: mass != null && mass > 0 ? mass : undefined,
+    mass,
     xRef: opt(F("xRefText", "")),
   };
 }
@@ -374,7 +375,7 @@ export function PlaneWorkspace({ t, wingRows, onWingRows, active }: { t: Strings
           <h3>{t.wingAnalysis}</h3>
           <div class="grid2f">
             <Num label={t.cgX} q="len" value={xRefText} set={setXRefText} optional placeholder={t.auto} />
-            <Num label={t.takeoffMass} q="mass" value={massText} set={setMassText} optional placeholder={t.optional} />
+            <Num label={t.takeoffMass} q="mass" ok={(v) => v > 0} value={massText} set={setMassText} optional placeholder={t.optional} />
             <NumV label={`${t.sideslip} β [°]`} step={1} min={-30} max={30} value={beta} set={setBeta} />
             <Num label={t.flightSpeed} q="speed" value={speed} set={setSpeed} />
             <Num label={t.altitude} q="alt" value={altitude} set={setAltitude} />

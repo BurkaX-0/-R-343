@@ -18,6 +18,7 @@ import { Notice } from "./notice";
 import { clearSummaries, isOld, useSummaries } from "./summary";
 import { Units, useUnits } from "./unitsys";
 import { Theme, useTheme } from "./theme";
+import { usePageKeys } from "./keys";
 
 // Çevrilebilir düz metin anahtarları (sayı alan işlevler hariç)
 type Key = { [K in keyof Strings]: Strings[K] extends string ? K : never }[keyof Strings];
@@ -206,6 +207,7 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
     setActive(k);
     setSeen((s) => (s.includes(k) ? s : [...s, k]));
   };
+  usePageKeys(tabs, go);
   const [help, setHelp] = useState(false);
   const closeHelp = () => {
     setHelp(false);
@@ -295,7 +297,7 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
         </button>
       </header>
       <div class="module-body">
-        <nav class="tabs">
+        <nav class="tabs" aria-label={t.pages}>
           {tabs.map((k, i) => (
             <Fragment key={k}>
               {vehicle !== "multirotor" && GROUP[k] !== GROUP[tabs[i - 1]] && <p>{t[GROUP[k]]}</p>}

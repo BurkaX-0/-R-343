@@ -68,9 +68,9 @@ export const DEFAULT_ROWS: Row[] = [
   { y: "1.0", chord: "0.16", offset: "0.08", dihedral: "3", twist: "-2", airfoil: "2412" },
 ];
 
-/** "2412" → NACA, başka metin → kütüphane kimliği, boş → düz levha */
+/** "2412" ya da "NACA 2412" → NACA, başka metin → kütüphane kimliği, boş → düz levha */
 export const airfoilSpec = (s: string) => {
-  const v = s.trim();
+  const v = s.trim().replace(/^naca[\s-]*(?=\d{4,5}$)/i, "");
   if (!v) return "";
   return /^\d{4,5}$/.test(v) ? `naca:${v}` : `lib:${v}`;
 };
@@ -132,11 +132,12 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
         return v;
       };
       const mass = opt(massText);
+      if (mass != null && !(mass > 0)) throw badInput("invalidNumbers");
       return {
         sections, nc, nHalf, spanAlpha, method, speed, altitude, ncrit, xfoilMode, beta,
         alphas: alphaList(aFrom, aTo, aStep, 60),
         groundHeight: groundOn ? groundH : undefined,
-        mass: mass != null && mass > 0 ? mass : undefined,
+        mass,
         xRef: opt(xRefText),
       };
     },
@@ -405,7 +406,7 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
           {method === "vlm" && <p class="note">{t.vlmNote}</p>}
           <div class="grid2f">
             <NumV label={`${t.sideslip} β [°]`} step={1} min={-30} max={30} value={beta} set={setBeta} />
-            <Num label={t.mass} q="mass" optional placeholder={t.optional} value={massText} set={setMassText} />
+            <Num label={t.mass} q="mass" ok={(v) => v > 0} optional placeholder={t.optional} value={massText} set={setMassText} />
             <Num label={t.cgX} q="len" optional placeholder={res && !xRefText ? num(L(res.xRef), m === "m" ? 4 : 2) : t.auto} value={xRefText} set={setXRefText} />
             {method === "vlm" && (
               <NumV label={t.altitude} q="alt" step={100} value={altitude} set={setAltitude} />
