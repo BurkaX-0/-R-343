@@ -74,7 +74,7 @@ Sonuçlar ölçümlerle ve yerleşik programlarla karşılaştırılır; denetim
 
 | Model | Karşılaştırma | Kapsam ve ayarlar | Fark | CI'da bloklayıcı test |
 |---|---|---|---|---|
-| Profil, viskoz | XFOIL 6.99 | NACA 0012, 2412; Re 10⁶, Ncrit 9, 160 düğüm | Cd ≤ %1,7; Cl ≤ 0,007 | evet, `gr-core/tests/xfoil_viscous.rs` |
+| Profil, viskoz | XFOIL 6.99 | NACA 0012, 2412; α 0–8°, Re 10⁶, Ncrit 9, 160 düğüm, XFOIL uyumlu model | Cd ≤ %1,4; Cl ≤ 0,011; sivri firar kenarında %2,8 ve 0,016 | evet, `gr-core/tests/xfoil_viscous.rs` |
 | Profil, düşük Re | UIUC rüzgâr tüneli | E387, Clark-Y; Re 2–3·10⁵, Ncrit 9, 160 düğüm | Cl ortalama 0,04–0,06; Cd %3–6 | evet, `gr-core/tests/wind_tunnel.rs` |
 | Profil, Cl max | NACA TR 824 | 13 profil; Re 9·10⁶, Ncrit 9, 160 düğüm | ortalama %8; NACA 0009'da %25 fazla | profillerin 3'ü, aynı dosya |
 | Kanat | NACA TN 1270 | açıklık oranı 8–12; Re 2,9–4,3·10⁶, yarım kanatta 24 istasyonlu taşıma çizgisi | en iyi L/D %4–8, taşıma eğimi %2–8, CL max %2–19 fazla | 3 kanattan 1'i, `gr-api/tests/wind_tunnel.rs`; diğerleri elle çalıştırılır |
@@ -87,7 +87,7 @@ Sonuçlar ölçümlerle ve yerleşik programlarla karşılaştırılır; denetim
 
 Bir profil noktası, Newton adımı 10⁻⁴'ün ve artık 10⁻⁶'nın altına 80 yinelemede inerse yakınsamış sayılır; diğer noktalar kullanılmaz. “Bloklayıcı”, test geçmeden yükleyici derlenmediği anlamına gelir. Testlerdeki sınırlar burada yazan farklardan biraz geniştir.
 
-Motor sıcaklığı kaba bir kestirimdir (±20 °C). Uçuş güvenliği kararlarını yalnızca bu sayılara dayandırmayın.
+Motor sıcaklığı kaba bir kestirimdir (±20 °C). ΓR-343 eğitim içindir; model uçakların ve küçük insansız hava araçlarının ön tasarımında kullanılabilir. Sertifikalı değildir. İnsan taşıyan hava araçları için kullanmayın; uçuş güvenliği kararlarını yalnızca bu sayılara dayandırmayın.
 
 ## Kaynaktan derleme
 
@@ -110,8 +110,8 @@ Yanlış bir sonuç ya da hata mı buldunuz? [Bildirin](https://github.com/Burka
 
 Kod, [GNU Genel Kamu Lisansı sürüm 3 ya da sonrası](LICENSE) ile özgür yazılımdır: kullanabilir, inceleyebilir, değiştirebilir ve paylaşabilirsiniz; paylaştığınız sürümler aynı koşullarla açık kalmalıdır. Garantisi yoktur. Proje dosyalarınız ve sonuçlarınız sizindir.
 
-Profil ve pervane verileri başka kaynaklardandır; kendi koşulları ve atıfları vardır: [DATA-LICENSE.md](DATA-LICENSE.md).
+Profil ve pervane verileri başka kaynaklardandır; kendi koşulları ve atıfları vardır: [DATA-LICENSE.md](DATA-LICENSE.md). Profil çözücüsü Mark Drela ve Harold Youngren'in XFOIL'ine dayanır (GPL); UIUC Low-Speed Airfoil Test programında üretilen verilerle kalibre edildi. Atıflar, ürün adları ve kitaplıklar: [NOTICE.md](NOTICE.md), [THIRD-PARTY.md](THIRD-PARTY.md). Uygulama veri toplamaz ve göndermez: [PRIVACY.md](PRIVACY.md).
 
-ΓR-343, XFLR5 ve eCalc ile bağlantılı değildir. Onların proje dosyalarını okumaz ve yazmaz.
+ΓR-343 bağımsızdır; adı geçen ürün ve programların sahipleriyle bağlantısı yoktur. XFLR5 ve eCalc ile de bağlantılı değildir, onların proje dosyalarını okumaz ve yazmaz.
 
 Ad: Γ, taşımanın kaynağı olan sirkülasyondur; 343 m/s, 20 °C'de ses hızıdır.

@@ -84,7 +84,7 @@ html[lang="en"] [data-tr], html[lang="tr"] [data-en] { display: none; }
 <h2><span data-en>How accurate is it?</span><span data-tr>Ne kadar doğru?</span></h2>
 <div class="wrap"><table>
 <tr><th><span data-en>Model</span><span data-tr>Model</span></th><th><span data-en>Compared with</span><span data-tr>Karşılaştırma</span></th><th><span data-en>Difference</span><span data-tr>Fark</span></th></tr>
-<tr><td><span data-en>Viscous airfoil</span><span data-tr>Viskoz profil</span></td><td>XFOIL, NACA 0012 / 2412, Re 10⁶</td><td><span data-en>Cd ≤ 1.7 %, Cl ≤ 0.007</span><span data-tr>Cd ≤ %1,7; Cl ≤ 0,007</span></td></tr>
+<tr><td><span data-en>Viscous airfoil</span><span data-tr>Viskoz profil</span></td><td>XFOIL, NACA 0012 / 2412, Re 10⁶</td><td><span data-en>Cd ≤ 1.4 %, Cl ≤ 0.011</span><span data-tr>Cd ≤ %1,4; Cl ≤ 0,011</span></td></tr>
 <tr><td><span data-en>Aircraft</span><span data-tr>Uçak</span></td><td>AeroSandbox VLM</td><td><span data-en>CL 0.15 %, neutral point 0.5 % MAC</span><span data-tr>CL %0,15; nötr nokta %0,5 MAC</span></td></tr>
 <tr><td><span data-en>Wing</span><span data-tr>Kanat</span></td><td><span data-en>NACA TN 1270 wind-tunnel tests, three wings</span><span data-tr>NACA TN 1270 rüzgâr tüneli, üç kanat</span></td><td><span data-en>best L/D 4–8 %, lift slope 2–8 %, maximum lift 2–19 % too high</span><span data-tr>en iyi L/D %4–8, taşıma eğimi %2–8, en büyük taşıma %2–19 fazla</span></td></tr>
 <tr><td><span data-en>Propeller measured at UIUC</span><span data-tr>UIUC’de ölçülmüş pervane</span></td><td><span data-en>149 propellers, 2.5 to 19 in</span><span data-tr>149 pervane, 2,5-19 inç</span></td><td><span data-en>1–4 %</span><span data-tr>%1–4</span></td></tr>
@@ -93,11 +93,11 @@ html[lang="en"] [data-tr], html[lang="tr"] [data-en] { display: none; }
 </table></div>
 <p data-en>Settings, ranges and the tests behind these numbers are in the <a href="https://github.com/BurkaX-0/GR-343#accuracy">README</a>. Highly cambered airfoils do not converge below Re 100,000. Ice, rain, tilt-rotors and structural strength are not modelled.</p>
 <p data-tr>Ayarlar, aralıklar ve bu sayıların testleri <a href="https://github.com/BurkaX-0/GR-343/blob/main/README.tr.md#doğruluk">README</a>'dedir. Çok kamburlu profiller Re 100.000'in altında yakınsamaz. Buz, yağmur, tilt-rotor ve yapısal dayanım hesaplanmaz.</p>
-<p data-en>A static thrust test of your own propeller improves the static and hover results. Do not base flight-safety decisions on these numbers alone.</p>
-<p data-tr>Pervanenizin durağan itki testi, durağan ve askı sonuçlarını iyileştirir. Uçuş güvenliği kararlarını yalnızca bu sayılara dayandırmayın.</p>
+<p data-en>A static thrust test of your own propeller improves the static and hover results. ΓR-343 is for study and early design of model and small unmanned aircraft. It is not certified. Do not use it for aircraft that carry people, and do not base flight-safety decisions on these numbers alone.</p>
+<p data-tr>Pervanenizin durağan itki testi, durağan ve askı sonuçlarını iyileştirir. ΓR-343 eğitim içindir; model uçakların ve küçük insansız hava araçlarının ön tasarımında kullanılabilir. Sertifikalı değildir. İnsan taşıyan hava araçları için kullanmayın; uçuş güvenliği kararlarını yalnızca bu sayılara dayandırmayın.</p>
 </main>
-<footer><a href="https://github.com/BurkaX-0/GR-343">GitHub</a>, <a href="https://github.com/BurkaX-0/GR-343/blob/main/DATA-LICENSE.md"><span data-en>data sources</span><span data-tr>veri kaynakları</span></a>, <a href="https://github.com/BurkaX-0/GR-343/issues/new/choose"><span data-en>report a problem or send a measurement</span><span data-tr>sorun bildirin ya da ölçüm gönderin</span></a>
-<p><span data-en>ΓR-343 is not affiliated with XFLR5 or eCalc.</span><span data-tr>ΓR-343, XFLR5 ve eCalc ile bağlantılı değildir.</span></p></footer>
+<footer><a href="https://github.com/BurkaX-0/GR-343">GitHub</a>, <a href="https://github.com/BurkaX-0/GR-343/blob/main/DATA-LICENSE.md"><span data-en>data sources</span><span data-tr>veri kaynakları</span></a>, <a href="https://github.com/BurkaX-0/GR-343/blob/main/THIRD-PARTY.md"><span data-en>licences</span><span data-tr>lisanslar</span></a>, <a href="https://github.com/BurkaX-0/GR-343/blob/main/PRIVACY.md"><span data-en>privacy</span><span data-tr>gizlilik</span></a>, <a href="https://github.com/BurkaX-0/GR-343/issues/new/choose"><span data-en>report a problem or send a measurement</span><span data-tr>sorun bildirin ya da ölçüm gönderin</span></a>
+<p><span data-en>Independent project; product names belong to their owners. Not affiliated with XFLR5 or eCalc.</span><span data-tr>Bağımsız projedir; ürün adları sahiplerine aittir. XFLR5 ve eCalc ile bağlantılı değildir.</span></p></footer>
 <script>
 const b = document.getElementById("lang"), h = document.documentElement;
 const set = (l) => { h.lang = l; b.textContent = l === "tr" ? "English" : "Türkçe"; };

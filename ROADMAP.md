@@ -20,7 +20,7 @@ Aşağıdakiler geliştirme sırasında tutulan notlardır; ilk plan ve eski öl
 
 ## İlk plan (2026)
 
-Aerodinamik ve elektrikli itki hesabını birleştiren, masaüstü öncelikli analiz uygulaması. Web sitesi yalnızca tanıtım + indirme linki.
+Kanat analizi ile elektrikli itki hesabını birleştiren masaüstü uygulaması. Web sitesi yalnızca tanıtım + indirme linki.
 
 ## Teknoloji kararı
 - **Masaüstü:** Tauri (küçük kurulum, Windows/macOS/Linux)
@@ -51,7 +51,7 @@ Aerodinamik ve elektrikli itki hesabını birleştiren, masaüstü öncelikli an
 - [x] NACA 4/5 üretici (dik = resmi tanım, düşey = XFOIL uyumlu), Selig/Lednicer .dat, normalize, yeniden panelleme
 - [x] Viskoz olmayan lineer vorteks çözücü + küt firar kenarı paneli. XFOIL 6.99 ile: ΔCl ≤ 0.0007, ΔCm ≤ 0.0002, ΔCp ≤ 0.008; Joukowski tam çözümü < %0.5
 - [x] Sınır tabakası kapanışları + eᴺ geçiş + gecikme denklemi; doğrudan yürütücü. Blasius θ %1, Hiemenz %2, Howarth ayrılma %3, XFOIL düz levha Cd farkı %2.6
-- [x] Viskoz–viskoz olmayan bağlaşım (Newton, iz dahil), polar taraması (sürekli başlatma + yedek stratejiler). XFOIL ile (NACA 0012/2412, Re 1e6, α 0–8°): ΔCd ≤ %1.7, ΔCl ≤ 0.007, Δxtr ≤ 0.003
+- [x] Viskoz–viskoz olmayan bağlaşım (Newton, iz dahil), polar taraması (sürekli başlatma + yedek stratejiler). XFOIL ile (NACA 0012/2412, Re 1e6, α 0–8°): ΔCd ≤ %1.4, ΔCl ≤ 0.011, Δxtr ≤ 0.003
 - [x] Sivri TE yakınsaması, 12× hız (seyrek-önce sütun sıralaması + vektörleşen LU): ~0.2 s/nokta
 - [ ] AÇIK: sivri TE'de düşük/yüksek α Cl farkı XFOIL'e göre 0.02–0.036 (Cd ve geçiş uyumlu)
 - [x] Doğrulama turu: Cdf XFOIL döküm integraliyle %0.2 (XFOIL polar "CDp" = basınç integrali, CD−CDF değil); durma noktası salınımı giderildi; düşük Re (1e5, 3e5) NACA 2412/4415 XFOIL'e Cd %2.1, Cl ≤0.017
@@ -79,7 +79,7 @@ Aerodinamik ve elektrikli itki hesabını birleştiren, masaüstü öncelikli an
 - [x] Mach (sıkıştırılabilirlik), XFOIL ile aynı model: Kármán–Tsien Cp/kuvvet (viskoz olmayan: M 0.3–0.6'da XFOIL'e ΔCl, ΔCm ≤ 0.0001); sınır tabakasında KT kenar hızı, yerel M², yoğunluk, viskozite, Hk(M), Whitfield H*, Coles Cf/Fc, H**, momentumda (H+2−M²). Viskoz NACA 2412 Re 1e6, M 0.3/0.5, α 0–6°: Cd %1.4, xtr 0.007, Cl 0.01 içinde (test). Cp* çizgisi ve sesüstü uyarısı; Re hesaplayıcısı Mach'ı da verir. Sınır: M ≤ 0.8, şok modellenmez
 - İnviskid panel yöntemi (lineer vorteks), viskoz sınır tabakası + eᴺ geçiş, viskoz-inviskid etkileşim
 - Polar üretimi (α, Re, Mach, Ncrit taraması), Cp ve sınır tabakası grafikleri
-- XFLR5 sorunlarına çözüm: yakınsamama tespiti ve otomatik kurtarma, stall bölgesi uyarıları
+- Yakınsama sorunları: yakınsamama tespiti ve otomatik kurtarma, stall bölgesi uyarıları
 - ✅ Doğrulama: XFOIL ve tünel verisiyle karşılaştırma
 
 ### Faz 3: Kanat ve uçak geometrisi + aerodinamik
@@ -101,7 +101,7 @@ Aerodinamik ve elektrikli itki hesabını birleştiren, masaüstü öncelikli an
 ### Faz 4: Dinamik stabilite ve kontrol
 - Stabilite türevleri, modlar (fugoid, kısa periyot, dutch roll, spiral, roll), kontrol yüzeyi etkinliği
 
-### Faz 5: İtki sistemi çekirdeği (eCalc tarafı)
+### Faz 5: İtki sistemi çekirdeği
 - Motor modeli (Kv, Rm, I0, sıcaklık), ESC, batarya (iç direnç, deşarj eğrisi, sıcaklık)
 - Pervane: BEMT + ölçüm verisi (UIUC/APC), kendi veritabanımız (kopya veri yok)
 - Isınma/aşırı akım uyarıları

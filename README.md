@@ -74,7 +74,7 @@ Results are compared with measurements and with established programs; most of th
 
 | Model | Compared with | Range and settings | Difference | Blocking test in CI |
 |---|---|---|---|---|
-| Airfoil, viscous | XFOIL 6.99 | NACA 0012, 2412; Re 10⁶, Ncrit 9, 160 nodes | Cd ≤ 1.7 %, Cl ≤ 0.007 | yes, `gr-core/tests/xfoil_viscous.rs` |
+| Airfoil, viscous | XFOIL 6.99 | NACA 0012, 2412; α 0–8°, Re 10⁶, Ncrit 9, 160 nodes, XFOIL-compatible model | Cd ≤ 1.4 %, Cl ≤ 0.011; with a sharp trailing edge 2.8 % and 0.016 | yes, `gr-core/tests/xfoil_viscous.rs` |
 | Airfoil, low Re | UIUC wind tunnel | E387, Clark-Y; Re 2–3·10⁵, Ncrit 9, 160 nodes | Cl 0.04–0.06 on average, Cd 3–6 % | yes, `gr-core/tests/wind_tunnel.rs` |
 | Airfoil, Cl max | NACA TR 824 | 13 airfoils; Re 9·10⁶, Ncrit 9, 160 nodes | 8 % on average; 25 % high on NACA 0009 | 3 of the airfoils, same file |
 | Wing | NACA TN 1270 | aspect ratio 8–12; Re 2.9–4.3·10⁶, lifting line with 24 stations per side | best L/D 4–8 % high, lift slope 2–8 % high, CL max 2–19 % high | 1 of 3 wings, `gr-api/tests/wind_tunnel.rs`; the others run by hand |
@@ -87,7 +87,7 @@ Results are compared with measurements and with established programs; most of th
 
 An airfoil point counts as converged when the Newton step is below 10⁻⁴ and the residual below 10⁻⁶, within 80 iterations; other points are not used. “Blocking” means that no installer is built while the test fails. Limits in the tests are slightly wider than the differences listed here.
 
-Motor temperature is a rough estimate (±20 °C). Do not base flight-safety decisions on these numbers alone.
+Motor temperature is a rough estimate (±20 °C). ΓR-343 is for study and early design of model and small unmanned aircraft. It is not certified. Do not use it for aircraft that carry people, and do not base flight-safety decisions on these numbers alone.
 
 ## Build from source
 
@@ -110,8 +110,8 @@ Found a wrong result or a bug? [Open an issue](https://github.com/BurkaX-0/GR-34
 
 The code is free software under the [GNU General Public License, version 3 or later](LICENSE): you may use, study, change and share it, and versions you share must stay open under the same terms. It comes without warranty. Your project files and results are yours.
 
-Airfoil and propeller data come from other sources and have their own terms and credits: [DATA-LICENSE.md](DATA-LICENSE.md).
+Airfoil and propeller data come from other sources and have their own terms and credits: [DATA-LICENSE.md](DATA-LICENSE.md). The airfoil solver is based on XFOIL by Mark Drela and Harold Youngren (GPL). It was calibrated with data produced under the UIUC Low-Speed Airfoil Test program. Credits, product names and libraries: [NOTICE.md](NOTICE.md), [THIRD-PARTY.md](THIRD-PARTY.md). The app collects and sends no data: [PRIVACY.md](PRIVACY.md).
 
-ΓR-343 is not affiliated with XFLR5 or eCalc. It does not read or write their project files.
+ΓR-343 is independent and not connected with the makers of the products and programs it names. In particular it is not affiliated with XFLR5 or eCalc, and it does not read or write their project files.
 
 The name: Γ is circulation, the source of lift; 343 m/s is the speed of sound at 20 °C.
