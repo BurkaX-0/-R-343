@@ -8,7 +8,7 @@
 <p align="center">Aerodynamics and electric propulsion for fixed-wing, multirotor and VTOL aircraft, in one small desktop app.</p>
 
 <p align="center">
-  <a href="https://github.com/BurkaX-0/-R-343/actions/workflows/ci.yml"><img src="https://github.com/BurkaX-0/-R-343/actions/workflows/ci.yml/badge.svg" alt="Tests and builds"></a>
+  <a href="https://github.com/BurkaX-0/GR-343/actions/workflows/ci.yml"><img src="https://github.com/BurkaX-0/GR-343/actions/workflows/ci.yml/badge.svg" alt="Tests and builds"></a>
 </p>
 
 <p align="center"><b>English</b> | <a href="README.tr.md">Türkçe</a></p>
@@ -21,11 +21,11 @@ Version 0.9.1 (beta). Free, works offline, in English and Turkish.
 
 | System | File |
 |---|---|
-| Windows 10 and 11 | [**Installer (.exe)**](https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/GR-343_0.9.1_x64-setup.exe) |
-| Ubuntu 22.04+, Debian 12+, Mint 21+ | [**Package (.deb)**](https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/GR-343_0.9.1_amd64.deb) |
-| Fedora and similar | [**Package (.rpm)**](https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/GR-343-0.9.1-1.x86_64.rpm) |
+| Windows 10 and 11 | [**Installer (.exe)**](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/GR-343_0.9.1_x64-setup.exe) |
+| Ubuntu 22.04+, Debian 12+, Mint 21+ | [**Package (.deb)**](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/GR-343_0.9.1_amd64.deb) |
+| Fedora and similar | [**Package (.rpm)**](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/GR-343-0.9.1-1.x86_64.rpm) |
 
-[Checksums](https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/SHA256SUMS.txt) | [All versions](https://github.com/BurkaX-0/-R-343/releases) | [What changed](CHANGELOG.md)
+[Checksums](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/SHA256SUMS.txt) | [All versions](https://github.com/BurkaX-0/GR-343/releases) | [What changed](CHANGELOG.md)
 
 The Windows installer is not code-signed, so SmartScreen may warn you: choose *More info*, then *Run anyway*. On Linux, run `sudo apt install ./GR-343_0.9.1_amd64.deb` or `sudo dnf install ./GR-343-0.9.1-1.x86_64.rpm`.
 
@@ -85,7 +85,7 @@ The physics is in `crates/gr-core`, the interface between it and the app in `cra
 
 ## Feedback
 
-Found a wrong result or a bug? [Open an issue](https://github.com/BurkaX-0/-R-343/issues/new/choose). Thrust-stand and flight measurements are especially welcome: they are the best way to reduce the errors above. Plans are in [ROADMAP.md](ROADMAP.md) (Turkish).
+Found a wrong result or a bug? [Open an issue](https://github.com/BurkaX-0/GR-343/issues/new/choose). Thrust-stand and flight measurements are especially welcome: they are the best way to reduce the errors above. Plans are in [ROADMAP.md](ROADMAP.md) (Turkish).
 
 ## License and data
 

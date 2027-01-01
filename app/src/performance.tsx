@@ -1,4 +1,5 @@
 // Performans: uçağın sürükleme poları + itki sistemi → hız zarfı, tırmanma, süre, kalkış.
+import { useSummary } from "./summary";
 import { Bands, SolveError } from "./notice";
 import { call } from "./api";
 import { Strings } from "./i18n";
@@ -135,6 +136,7 @@ export function PerformanceWorkspace({ t, active }: { t: Strings; active: boolea
     void saveText(l.join("\n"), "performance.csv", "text/csv");
   };
   const O = (k: keyof typeof DEF, label: string, extra: object = {}) => <Num label={label} value={o[k]} set={(v) => setO({ ...o, [k]: v })} {...extra} />;
+  useSummary("navPerformance", active, !busy && (res != null || error != null), error || !res ? t.sumError : res.vMax == null ? t.sumLimit : `${n(q.v("speed", res.vStall), 1)}–${q.f("speed", res.vMax, 1)}`, error != null || res?.vMax == null, ver);
   return (
     <div class="workspace">
       <aside class="inputs wide">

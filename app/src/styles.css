@@ -131,16 +131,16 @@ button { font: inherit; color: inherit; }
 .settings button { cursor: pointer; }
 
 /* ---- Modül gövdesi ---- */
-.module-body { display: grid; grid-template-columns: 148px 1fr; min-height: 0; }
+.module-body { display: grid; grid-template-columns: 176px 1fr; min-height: 0; }
 .tabs { display: flex; flex-direction: column; border-right: 1px solid var(--rule); background: var(--sheet); }
 .tab { position: relative; }
-.tab > button:first-child {
+.tab > button:first-of-type {
   display: block; width: 100%; text-align: left; background: transparent; border: 0;
-  border-left: 3px solid transparent; padding: 9px 12px; cursor: pointer;
+  border-left: 3px solid transparent; padding: 6px 12px; cursor: pointer;
 }
 .tab > button[aria-current="page"] { padding-right: 38px; border-left-color: var(--test); background: #fff; font-weight: 600; }
 .help-btn {
-  position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; padding: 0;
+  position: absolute; right: 8px; bottom: 11px; width: 24px; height: 24px; padding: 0;
   border: 1px solid var(--ink-2); border-radius: 50%; background: #fff; color: var(--ink-2);
   font-size: var(--t-1); font-weight: 600; line-height: 1; cursor: pointer;
 }
@@ -160,10 +160,13 @@ button { font: inherit; color: inherit; }
 .help li { padding: 3px 0; }
 .help li::marker { color: var(--ink-2); }
 @media (min-width: 1500px) {
-  .module-body:has(> .help) { grid-template-columns: 148px minmax(0, 1fr) 380px; }
+  .module-body:has(> .help) { grid-template-columns: 176px minmax(0, 1fr) 380px; }
   .help { position: static; }
 }
-.tabs small { font-size: var(--t-1); color: var(--ink-2); font-weight: 400; }
+.tabs small { display: block; min-height: 1.45em; font-size: var(--t-1); color: var(--ink-2); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs small.bad { color: var(--test-text); }
+.tab p { margin: 0; padding: 14px 12px 4px 15px; font-size: var(--t-1); color: var(--ink-2); }
+.tab:first-child p { padding-top: 10px; }
 .module main.placeholder { padding: 32px; color: var(--ink-2); }
 .module { min-height: 0; }
 
@@ -360,7 +363,7 @@ table.results th:first-child, table.results td:first-child { text-align: left; }
 .table-wrap:focus-visible { outline-offset: -2px; }
 /* En küçük pencere (960 px) */
 @media (max-width: 1100px) {
-  .module-body { grid-template-columns: 124px 1fr; }
+  .module-body { grid-template-columns: 150px 1fr; }
   .workspace:has(> .inputs.wide) { grid-template-columns: 410px 1fr; }
   .readout.big.four { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, auto); }
 }

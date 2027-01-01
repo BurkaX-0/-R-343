@@ -27,6 +27,8 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "deb", "rpm"],
+    "publisher": "BurkaX-0",
+    "homepage": "https://github.com/BurkaX-0/GR-343",
     "category": "Education",
     "license": "GPL-3.0-or-later",
     "resources": { "../../LICENSE": "LICENSE.txt" },

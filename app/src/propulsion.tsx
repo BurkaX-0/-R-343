@@ -1,4 +1,5 @@
 // İtki sekmesi: tek motor–pervane hattı, gaz tablosu, hıza göre itki, pervane eğrileri.
+import { useSummary } from "./summary";
 import { Bands, SolveError } from "./notice";
 import { Strings } from "./i18n";
 import { useDocVersion, useField } from "./project";
@@ -42,6 +43,8 @@ export function PropulsionWorkspace({ t, active }: { t: Strings; active: boolean
     for (const r of res.speeds) l.push([r.v, r.thrust, r.eta, r.power, r.rpm].join(","));
     void saveText(l.join("\n"), "propulsion.csv", "text/csv");
   };
+  const limit = res?.warnings.some((w) => !/near|marginal|cutoff|hot/.test(w));
+  useSummary("navPropulsion", active, !busy && (res != null || error != null), error || !res ? t.sumError : limit ? t.sumLimit : `${q.f("gram", grams(res.full.thrustTotal), 0)}, ${n(res.full.iMotor, 0)} A`, error != null || !!limit, ver);
   return (
     <div class="workspace">
       <aside class="inputs wide">

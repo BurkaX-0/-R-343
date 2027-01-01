@@ -40,10 +40,34 @@ jobs:
           $mb = [math]::Round($f.Length / 1MB, 2)
           "Yükleyici: $($f.Name) = $mb MB" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
           if ($mb -ge 10) { throw "Boyut bütçesi aşıldı: $mb MB" }
+      - name: Kurulumsuz paket (zip)
+        shell: pwsh
+        run: |
+          $v = (Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory tasinabilir | Out-Null
+          Copy-Item target/release/gr-343.exe, LICENSE tasinabilir
+          Compress-Archive tasinabilir/* "target/release/bundle/nsis/GR-343_${v}_x64-portable.zip"
+      # Sonuç yalnız bilgi verir: tarama yapılamazsa ya da uyarı çıkarsa iş durmaz
+      - name: Microsoft Defender taraması
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate | Out-Host
+          $files = @(Get-ChildItem target/release/bundle/nsis/*) + @(Get-Item target/release/gr-343.exe)
+          $bad = 0
+          foreach ($f in $files) {
+            & $mp -Scan -ScanType 3 -File $f.FullName -DisableRemediation | Out-Host
+            "Defender: $($f.Name) çıkış kodu $LASTEXITCODE (0 = temiz)" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+            if ($LASTEXITCODE -ne 0) { $bad++ }
+          }
+          exit $bad
       - uses: actions/upload-artifact@v4
         with:
           name: GR-343-windows
-          path: target/release/bundle/nsis/*.exe
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.zip
 
   linux-build:
     name: Linux paketleri
@@ -117,14 +141,14 @@ jobs:
           find . -mindepth 2 -type f -exec mv {} . \;
           v="${GITHUB_REF_NAME#v}"
           # Etiket ile uygulama sürümü ayrışmasın
-          for f in "GR-343_${v}_x64-setup.exe" "GR-343_${v}_amd64.deb" "GR-343-${v}-1.x86_64.rpm"; do
+          for f in "GR-343_${v}_x64-setup.exe" "GR-343_${v}_x64-portable.zip" "GR-343_${v}_amd64.deb" "GR-343-${v}-1.x86_64.rpm"; do
             test -f "$f" || { echo "Eksik: $f"; ls; exit 1; }
           done
-          sha256sum *.exe *.deb *.rpm | tee SHA256SUMS.txt
+          sha256sum *.exe *.zip *.deb *.rpm | tee SHA256SUMS.txt
           # Notlar: CHANGELOG.md'de bu sürümün bölümü
           awk -v v="## $v" 'index($0, v)==1 {on=1; next} /^## /{on=0} on' ../src/CHANGELOG.md > ../notes.md
           # Sürüm sayfası web'den açıldıysa dosyalar ona eklenir
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "ΓR-343 $v (beta)" --notes-file ../notes.md
-          gh release upload "$GITHUB_REF_NAME" *.exe *.deb *.rpm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" *.exe *.zip *.deb *.rpm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "ΓR-343 $v (beta)" --notes-file ../notes.md

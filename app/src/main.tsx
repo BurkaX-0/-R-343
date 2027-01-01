@@ -11,16 +11,17 @@ import { PropulsionWorkspace } from "./propulsion";
 import { MultirotorWorkspace } from "./multirotor";
 import { PerformanceWorkspace } from "./performance";
 import { MissionWorkspace } from "./mission";
-import { closeProject, forget, newProject, openProjectText, openRecent, Recent, recents, redo, renameProject, saveProject, undo, useField, useProject, Vehicle } from "./project";
+import { closeProject, forget, newProject, openProjectText, openRecent, Recent, recents, redo, renameProject, saveProject, undo, useDocVersion, useField, useProject, Vehicle } from "./project";
 import { EXAMPLES } from "./examples";
 import { Help, HelpKey } from "./help";
 import { Notice } from "./notice";
+import { clearSummaries, isOld, useSummaries } from "./summary";
 import { Units, useUnits } from "./unitsys";
 
 // Çevrilebilir düz metin anahtarları (sayı alan işlevler hariç)
 type Key = { [K in keyof Strings]: Strings[K] extends string ? K : never }[keyof Strings];
 
-const RELEASES = "https://github.com/BurkaX-0/-R-343/releases";
+const RELEASES = "https://github.com/BurkaX-0/GR-343/releases";
 const printPage = async () => {
   if (window.__TAURI_INTERNALS__) {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -159,9 +160,23 @@ const TABS: Record<Vehicle, HelpKey[]> = {
   vtol: ["airfoil", "navWing", "navPlane", "navLift", "navPropulsion", "navPerformance", "navMission"],
 };
 
+const GROUP: Record<HelpKey, "groupGeometry" | "groupPower" | "groupFlight"> = {
+  airfoil: "groupGeometry",
+  navWing: "groupGeometry",
+  navPlane: "groupGeometry",
+  navLift: "groupPower",
+  navMultirotor: "groupPower",
+  navPropulsion: "groupPower",
+  navPerformance: "groupFlight",
+  navMission: "groupFlight",
+};
+
 function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
   const { meta, canUndo, canRedo } = useProject();
   const vehicle = meta!.vehicle;
+  const sums = useSummaries();
+  useDocVersion();
+  useEffect(() => clearSummaries, []);
   const tabs = TABS[vehicle];
   const [active, setActive] = useState<HelpKey>(tabs[0]);
   const [wingRows, setWingRows] = useField<Row[]>("wing.rows", DEFAULT_ROWS);
@@ -271,10 +286,12 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
       </header>
       <div class="module-body">
         <nav class="tabs">
-          {tabs.map((k) => (
+          {tabs.map((k, i) => (
             <div class="tab" key={k}>
+              {vehicle !== "multirotor" && GROUP[k] !== GROUP[tabs[i - 1]] && <p>{t[GROUP[k]]}</p>}
               <button aria-current={k === active ? "page" : undefined} onClick={() => go(k)}>
                 {t[k]}
+                <small class={sums.get(k)?.bad ? "bad" : undefined}>{sums.has(k) ? `${sums.get(k)!.text}${k !== active && isOld(k) ? ` (${t.sumOld})` : ""}` : ""}</small>
               </button>
               {k === active && (
                 <button class="help-btn" title={`${t.helpOpen} (F1)`} aria-label={`${t.helpOpen}: ${t[k]}`} aria-expanded={help} onClick={() => setHelp((h) => !h)}>

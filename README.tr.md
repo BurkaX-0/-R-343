@@ -8,7 +8,7 @@
 <p align="center">Sabit kanat, multirotor ve VTOL için aerodinamik ve elektrikli itki analizi; küçük, tek bir masaüstü uygulamasında.</p>
 
 <p align="center">
-  <a href="https://github.com/BurkaX-0/-R-343/actions/workflows/ci.yml"><img src="https://github.com/BurkaX-0/-R-343/actions/workflows/ci.yml/badge.svg" alt="Testler ve derlemeler"></a>
+  <a href="https://github.com/BurkaX-0/GR-343/actions/workflows/ci.yml"><img src="https://github.com/BurkaX-0/GR-343/actions/workflows/ci.yml/badge.svg" alt="Testler ve derlemeler"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> | <b>Türkçe</b></p>
@@ -21,11 +21,11 @@ Sürüm 0.9.1 (beta). Ücretsizdir, çevrimdışı çalışır, Türkçe ve İng
 
 | Sistem | Dosya |
 |---|---|
-| Windows 10 ve 11 | [**Yükleyici (.exe)**](https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/GR-343_0.9.1_x64-setup.exe) |
-| Ubuntu 22.04+, Debian 12+, Mint 21+, Pardus 23+ | [**Paket (.deb)**](https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/GR-343_0.9.1_amd64.deb) |
-| Fedora ve benzerleri | [**Paket (.rpm)**](https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/GR-343-0.9.1-1.x86_64.rpm) |
+| Windows 10 ve 11 | [**Yükleyici (.exe)**](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/GR-343_0.9.1_x64-setup.exe) |
+| Ubuntu 22.04+, Debian 12+, Mint 21+, Pardus 23+ | [**Paket (.deb)**](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/GR-343_0.9.1_amd64.deb) |
+| Fedora ve benzerleri | [**Paket (.rpm)**](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/GR-343-0.9.1-1.x86_64.rpm) |
 
-[SHA-256 değerleri](https://github.com/BurkaX-0/-R-343/releases/download/v0.9.1/SHA256SUMS.txt) | [Bütün sürümler](https://github.com/BurkaX-0/-R-343/releases) | [Değişiklikler](CHANGELOG.md)
+[SHA-256 değerleri](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/SHA256SUMS.txt) | [Bütün sürümler](https://github.com/BurkaX-0/GR-343/releases) | [Değişiklikler](CHANGELOG.md)
 
 Windows yükleyicisi imzalı olmadığı için SmartScreen uyarı verebilir: *Ek bilgi*, sonra *Yine de çalıştır*. Linux'ta `sudo apt install ./GR-343_0.9.1_amd64.deb` ya da `sudo dnf install ./GR-343-0.9.1-1.x86_64.rpm` komutunu kullanın.
 
@@ -85,7 +85,7 @@ Fizik `crates/gr-core`, uygulamayla arasındaki arayüz `crates/gr-api`, uygulam
 
 ## Geri bildirim
 
-Yanlış bir sonuç ya da hata mı buldunuz? [Bildirin](https://github.com/BurkaX-0/-R-343/issues/new/choose). İtki standı ve uçuş ölçümleri özellikle değerlidir; yukarıdaki farkları en çok onlar azaltır. Planlar: [ROADMAP.md](ROADMAP.md).
+Yanlış bir sonuç ya da hata mı buldunuz? [Bildirin](https://github.com/BurkaX-0/GR-343/issues/new/choose). İtki standı ve uçuş ölçümleri özellikle değerlidir; yukarıdaki farkları en çok onlar azaltır. Planlar: [ROADMAP.md](ROADMAP.md).
 
 ## Lisans ve veri
 

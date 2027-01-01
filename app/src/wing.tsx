@@ -1,4 +1,5 @@
 // Kanat çalışma alanı: bölüm tablosu, planform ve 3D görünüm, VLM sonuçları.
+import { useSummary } from "./summary";
 import { Bands, SolveError } from "./notice";
 import { useEffect, useState } from "preact/hooks";
 import { useDocVersion, useField } from "./project";
@@ -264,6 +265,7 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
     return { clMax: best.cl, alphaClMax: best.alpha, firstStall: st ? st.alpha : null, atEnd };
   })();
 
+  useSummary("navWing", active, !busy && (res != null || error != null), error || !res ? t.sumError : `${q.f("len", res.reference.span, 2)}, AR ${num(res.reference.aspectRatio, 1)}`, error != null, ver);
   return (
     <div class="workspace">
       <aside class="inputs wide">

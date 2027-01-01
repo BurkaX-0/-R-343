@@ -1,5 +1,10 @@
 # Changelog
 
+## Next version
+
+- Side menu grouped into geometry, power and flight. Each page shows its main result under its name, marked as old when its inputs have changed since.
+- Windows: a portable zip next to the installer. Every build is scanned with Microsoft Defender.
+
 ## 0.9.1 (2027-01-01)
 
 First public beta, for Windows and Linux.

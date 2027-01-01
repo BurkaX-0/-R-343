@@ -1,5 +1,6 @@
 // Uçak çalışma alanı: kanat + yatay kuyruk + dikey kuyruk tek VLM'de,
 // denge (trim), nötr nokta, statik pay ve yanal-yönsel türevler.
+import { useSummary } from "./summary";
 import { Bands, SolveError } from "./notice";
 import { useEffect, useState } from "preact/hooks";
 import { fieldValue, useDocVersion, useField } from "./project";
@@ -288,6 +289,8 @@ export function PlaneWorkspace({ t, wingRows, onWingRows, active }: { t: Strings
     : [];
   const aspan = pts.length ? [pts[0].alpha, pts[pts.length - 1].alpha] : [0, 1];
 
+  const unstable = res?.warnings.includes("statically_unstable") || res?.warnings.includes("directionally_unstable");
+  useSummary("navPlane", active, !busy && (res != null || error != null), error || !res ? t.sumError : unstable ? t.sumUnstable : `${t.staticMargin} ${num(sm, 0)} %`, error != null || !!unstable, ver);
   return (
     <div class="workspace">
       <aside class="inputs wide">

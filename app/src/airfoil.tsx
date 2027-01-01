@@ -1,8 +1,9 @@
 // Profil çalışma alanı: geometri, viskoz olmayan / viskoz analiz, polarlar.
+import { useSummary } from "./summary";
 import { SolveError } from "./notice";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { FlowView } from "./flow";
-import { useField } from "./project";
+import { useDocVersion, useField } from "./project";
 import { Num, NumV, parseNum } from "./unitsys";
 import { apiError } from "./errors";
 import { alphaList } from "./wing";
@@ -360,6 +361,7 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
   const unconverged = visc && !visc.converged;
   const blLabel: Record<BlQty, string> = { cf: "Cf", hk: "H", theta: "θ/c", dstar: "δ*/c", ue: "ue/V∞" };
 
+  useSummary("airfoil", active, foil != null || error != null, error ? t.sumError : foil?.name ?? "", error != null, useDocVersion());
   return (
     <div class="workspace">
       <aside class="inputs">

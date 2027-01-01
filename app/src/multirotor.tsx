@@ -1,4 +1,5 @@
 // Multirotor (ve VTOL kaldırma sistemi): askı, ileri uçuş, süre, uyarılar, parça önerisi.
+import { useSummary } from "./summary";
 import { Bands, SolveError } from "./notice";
 import { useState } from "preact/hooks";
 import { call } from "./api";
@@ -80,6 +81,8 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
     for (const p of f) l.push([p.v, p.tilt, p.power, p.time ?? "", p.range ?? "", p.op.throttle, p.op.rpm, p.op.iMotor].join(","));
     void saveText(l.join("\n"), "multirotor.csv", "text/csv");
   };
+  const limit = res?.warnings.some((w) => !/near|marginal|cutoff|hot/.test(w));
+  useSummary(vtol ? "navLift" : "navMultirotor", active, !busy && (res != null || error != null), error || !res ? t.sumError : limit ? t.sumLimit : `${clock(res.hover?.time)}, T/W ${n(res.tw, 1)}`, error != null || !!limit, ver);
   return (
     <div class="workspace">
       <aside class="inputs wide">

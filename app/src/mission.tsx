@@ -1,4 +1,5 @@
 // Görev: fazların listesi, enerji bütçesi, batarya durumu.
+import { useSummary } from "./summary";
 import { Bands, SolveError } from "./notice";
 import { Strings } from "./i18n";
 import { useDocVersion, useField } from "./project";
@@ -101,6 +102,7 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
     res?.phases.forEach((r, i) => l.push([kindAt(i), r.time, r.distance, r.energy, r.power, r.powerMax, r.socEnd, r.vMin ?? "", r.iMax, r.status].join(",")));
     void saveText(l.join("\n"), "mission.csv", "text/csv");
   };
+  useSummary("navMission", active, !busy && (res != null || error != null), error || !res ? t.sumError : res.ok ? `${clock(res.time)}, ${n(Math.max(0, res.socEnd) * 100, 0)} %` : t.sumFails, error != null || !res?.ok, ver);
   return (
     <div class="workspace">
       <aside class="inputs wide">

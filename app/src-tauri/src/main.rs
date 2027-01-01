@@ -38,7 +38,7 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
 /// adres alınmaz ve uygulama kendiliğinden ağa bağlanmaz.
 #[tauri::command]
 fn open_releases() -> Result<(), String> {
-    const URL: &str = "https://github.com/BurkaX-0/-R-343/releases";
+    const URL: &str = "https://github.com/BurkaX-0/GR-343/releases";
     #[cfg(target_os = "windows")]
     let mut c = std::process::Command::new("explorer");
     #[cfg(target_os = "macos")]

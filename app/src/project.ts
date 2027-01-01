@@ -177,6 +177,17 @@ export function useDocVersion(): number {
 /** Birden çok alanı değiştiren işlemler (kanat/uçak dosyası açma) için okuma */
 export const fieldValue = <T,>(key: string, fallback: T): T => valueOf(key, key in defaults ? defaults[key] : fallback) as T;
 
+// Yalnız görünümü ya da yardımcı araçları etkileyen alanlar
+const COSMETIC = ["plane.view", "wing.wiz", "lift.search", "airfoil.cadChord"];
+/** Verilen öneklerle başlayan alanların imzası */
+export const inputsOf = (prefixes: string[]) =>
+  JSON.stringify(
+    Object.keys(doc)
+      .filter((k) => !COSMETIC.includes(k) && prefixes.some((p) => k.startsWith(p)))
+      .sort()
+      .map((k) => [k, doc[k]]),
+  );
+
 export interface Recent {
   id: string;
   name: string;
