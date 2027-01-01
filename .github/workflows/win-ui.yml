@@ -1,6 +1,8 @@
 name: win-ui
 
+# Uzun sürer (~25 dk): sürümden önce elle ya da test/win1 dalına iterek çalıştırılır
 on:
+  workflow_dispatch:
   push:
     branches: [test/win1]
 

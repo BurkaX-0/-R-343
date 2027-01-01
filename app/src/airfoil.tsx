@@ -130,7 +130,7 @@ export function AirfoilWorkspace({ t, active, rows, setRows }: { t: Strings; act
         : source === "lib"
           ? call<AirfoilData>("lib_load", { id: libId, panels })
           : call<AirfoilData>("naca", { designation, verticalThickness: vertical, closedTe, panels });
-    req.then((f) => id === foilReq.current && ((foilKey.current = key), setBaseFoil(f), setError(null))).catch((e) => id === foilReq.current && ((foilKey.current = ""), fail(e)));
+    req.then((f) => id === foilReq.current && ((foilKey.current = key), setBaseFoil(f), setError(null))).catch((e) => id === foilReq.current && ((foilKey.current = ""), reqId.current++, setBusy(false), fail(e)));
   }, [source, designation, vertical, closedTe, panels, fileText, libId, active]);
 
   // Geometri düzenleme: hedef kalınlık/kamber (%) ve flap
@@ -208,6 +208,8 @@ export function AirfoilWorkspace({ t, active, rows, setRows }: { t: Strings; act
     if (!foil || !active) return;
     const id = ++reqId.current;
     const timer = setTimeout(async () => {
+      // Yeni profil yüklenemediyse eski profilin sonucu güncelmiş gibi yenilenmez
+      if (foilKey.current === "") return;
       // Geçersiz Re ya da Mach alanın altında belirtilir
       if (!machValid || (mode === "viscous" && !reValid)) return;
       const at = { foil, alpha, mach, cond: mode === "viscous" ? conditions() : "", key: JSON.stringify([mode, alpha, mach, re, ncrit, xtrU, xtrL, xfoilMode]) };

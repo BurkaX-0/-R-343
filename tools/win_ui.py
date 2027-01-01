@@ -755,7 +755,8 @@ def dialogs(app):
 
 
 def save_dialog(app, T):
-    pg, path = app.pg, os.path.join(os.path.abspath(OUT), "kayit-ğüş.gr343")
+    pg, path = app.pg, r"C:\gr-test\kayit-ğüş.gr343"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     for act in ("vazgeç", "kaydet"):
         pg.locator("header button").last.click()
         d = []
@@ -774,17 +775,12 @@ def save_dialog(app, T):
             grab(None, "w-kaydet")
             u32.PostMessageW(d[0], 0x111, 2, 0)
         else:
-            ed = []
-            for x in windows(None, d[0]):
-                if class_of(x) == "Edit":
-                    b = C.create_unicode_buffer(300)
-                    u32.SendMessageW(x, 0x0D, 300, C.cast(b, C.c_void_p))
-                    say("  kutu:", u32.GetDlgCtrlID(x), repr(b.value))
-                    if b.value:
-                        ed.append(x)
-            u32.SendMessageW(ed[0], 0x0C, 0, C.cast(C.c_wchar_p(path), C.c_void_p))
-            T.ms(300)
-            u32.PostMessageW(d[0], 0x111, 1, 0)
+            # Ad kutusu odakta ve seçili açılır; WM_SETTEXT pencerenin kendi kaydını değiştirmez
+            u32.SetForegroundWindow(d[0])
+            T.ms(500)
+            import subprocess
+            subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait($env:YOL + '{ENTER}')"], env={**os.environ, "YOL": path})
+            grab(None, "w-kaydet-son")
         T.ms(2000)
     ok = os.path.exists(path)
     check("proje dosyası yazıldı", ok, os.path.getsize(path) if ok else "yok")
