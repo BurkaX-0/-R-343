@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem / Güvenlik sorunu
+    url: https://github.com/BurkaX-0/GR-343/security
+    about: Please do not describe it in a public issue. / Lütfen herkese açık bir bildirimde anlatmayın.

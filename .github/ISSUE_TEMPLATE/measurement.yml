@@ -1,0 +1,45 @@
+name: Measurement / Ölçüm
+description: Thrust-stand, hover or flight data to compare the app with / Uygulamayı karşılaştırmak için itki standı, askı ya da uçuş verisi
+labels: [measurement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What did you measure? / Ne ölçtünüz?
+      options:
+        - Thrust stand / İtki standı
+        - Hover / Askı
+        - Forward flight / İleri uçuş
+        - Wind tunnel / Rüzgâr tüneli
+        - Other / Diğer
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Aircraft and parts / Araç ve parçalar
+      description: Mass, motor and Kv, propeller brand and size, ESC, battery cells and capacity. / Kütle, motor ve Kv, pervane markası ve boyutu, ESC, batarya hücre sayısı ve kapasitesi.
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Measured values / Ölçülen değerler
+      description: With units. rpm, thrust, power or current, voltage, time, speed. A CSV file is fine. / Birimleriyle. Devir, itki, güç ya da akım, gerilim, süre, hız. CSV dosyası olur.
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: How was it measured? / Nasıl ölçüldü?
+      description: Instruments, air temperature, altitude, wind. / Ölçü aletleri, hava sıcaklığı, rakım, rüzgâr.
+  - type: dropdown
+    id: publish
+    attributes:
+      label: May these numbers be published in the project's tests? / Bu sayılar projenin testlerinde yayımlanabilir mi?
+      options:
+        - Yes, with my GitHub name / Evet, GitHub adımla
+        - Yes, without a name / Evet, ad vermeden
+        - No / Hayır
+    validations:
+      required: true
