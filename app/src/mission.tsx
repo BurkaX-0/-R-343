@@ -119,13 +119,13 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
                       </option>
                     ))}
                   </select>
-                  <button class="plain" disabled={i === 0} aria-label={t.moveUp} title={t.moveUp} onClick={() => move(i, -1)}>
+                  <button class="plain" disabled={i === 0} aria-label={t.phaseUp(i + 1)} title={t.moveUp} onClick={() => move(i, -1)}>
                     ↑
                   </button>
-                  <button class="plain" disabled={i === phases.length - 1} aria-label={t.moveDown} title={t.moveDown} onClick={() => move(i, 1)}>
+                  <button class="plain" disabled={i === phases.length - 1} aria-label={t.phaseDown(i + 1)} title={t.moveDown} onClick={() => move(i, 1)}>
                     ↓
                   </button>
-                  <button class="plain" disabled={phases.length === 1} aria-label={t.remove} title={t.remove} onClick={() => setPhases(phases.filter((_, k) => k !== i))}>
+                  <button class="plain" disabled={phases.length === 1} aria-label={t.phaseRemove(i + 1)} title={t.remove} onClick={() => setPhases(phases.filter((_, k) => k !== i))}>
                     ×
                   </button>
                 </div>

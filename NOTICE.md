@@ -4,7 +4,7 @@
 
 ## XFOIL
 
-The airfoil solver follows the method of XFOIL by Mark Drela and Harold Youngren (MIT). XFOIL is copyright (C) 1996, 2000 Mark Drela, Harold Youngren, and is free software under the GNU General Public License, version 2 or later: https://web.mit.edu/drela/Public/web/xfoil/
+The airfoil solver follows the method of XFOIL by Mark Drela and Harold Youngren. XFOIL is copyright (C) 1996, 2000 Mark Drela, Harold Youngren, and is free software under the GNU General Public License, version 2 or later: https://web.mit.edu/drela/Public/web/xfoil/
 
 The boundary-layer relations in `crates/gr-core/src/bl/closure.rs`, and the parts of `airfoil/viscous.rs` and `airfoil/panel.rs` that name XFOIL routines in their comments, use the same equations, constants and in many places the same names as XFOIL 6.99. They are treated here as based on XFOIL. They were written in Rust in 2026 and changed: another discretisation and Newton system, recalibrated turbulence constants, other start-up and recovery steps. Errors in them are ours, not XFOIL's.
 
@@ -21,7 +21,7 @@ XFLR5, eCalc, APC, Aeronaut, Graupner, GWS, Kavon, Kyosho, Master Airscrew, Zing
 
 ## Use
 
-ΓR-343 is for study and for the early design of model aircraft and small unmanned aircraft. It is not certified. Do not use it to design, approve or operate an aircraft that carries people, and do not base a safety decision on its results alone. Check them with tests.
+ΓR-343 is for study and for the early design of model aircraft and small unmanned aircraft. It is not certified. Do not use it to design, approve or operate an aircraft that carries people, and do not base a safety decision on its results alone. Check them with tests. This is a warning, not an additional licence condition.
 
 ## Other files
 
@@ -35,4 +35,4 @@ Libraries and font: [THIRD-PARTY.md](THIRD-PARTY.md). Airfoil, propeller and mot
 
 **Adlar:** XFLR5, eCalc, APC, T-Motor ve diğer ürün adları sahiplerine aittir; yalnız bir değerin ya da karşılaştırmanın hangi ürüne ait olduğunu belirtmek için kullanılır. ΓR-343 bağımsızdır; bu sahiplerle, Illinois Üniversitesi, NASA ya da MIT ile bağlantısı yoktur.
 
-**Kullanım:** ΓR-343 eğitim içindir; model uçakların ve küçük insansız hava araçlarının ön tasarımında kullanılabilir. Sertifikalı değildir. İnsan taşıyan bir hava aracının tasarımında, onayında ya da uçuşunda kullanmayın; güvenlik kararını yalnız bu sonuçlara dayandırmayın, denemeyle doğrulayın.
+**Kullanım:** ΓR-343 eğitim içindir; model uçakların ve küçük insansız hava araçlarının ön tasarımında kullanılabilir. Sertifikalı değildir. İnsan taşıyan bir hava aracının tasarımında, onayında ya da uçuşunda kullanmayın; güvenlik kararını yalnız bu sonuçlara dayandırmayın, denemeyle doğrulayın. Bu bir uyarıdır, lisansa ek koşul değildir.

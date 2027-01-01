@@ -25,7 +25,7 @@ const en: Record<HelpKey, Page> = {
     ],
     right: [
       "Use “Viscous”. “Inviscid” gives no drag and no stall.",
-      "The Reynolds number matters most. For a small UAV it is usually 100,000 to 500,000. A new project starts at 1,000,000: change it.",
+      "The Reynolds number matters most. For a small UAV it is usually 100,000 to 500,000.",
       "Keep Ncrit at 9 for a smooth surface in calm air. Use 5 to 7 for rough surfaces or turbulent air.",
       "Run the polar up to 15–18° so that stall is inside the range.",
     ],
@@ -184,7 +184,7 @@ const tr: Record<HelpKey, Page> = {
     ],
     right: [
       "“Viskoz” seçili olsun. “Viskoz olmayan” sürükleme ve tutunma kaybı vermez.",
-      "En önemli girdi Reynolds sayısıdır. Küçük İHA'da genellikle 100.000–500.000 arasıdır. Yeni proje 1.000.000 ile açılır; değiştirin.",
+      "En önemli girdi Reynolds sayısıdır. Küçük İHA'da genellikle 100.000–500.000 arasıdır.",
       "Pürüzsüz yüzey ve sakin hava için Ncrit 9 kalsın. Pürüzlü yüzeyde ya da türbülanslı havada 5–7 girin.",
       "Poları 15–18°'ye kadar çözdürün; tutunma kaybı aralığın içinde kalsın.",
     ],

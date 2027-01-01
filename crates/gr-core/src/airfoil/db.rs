@@ -137,7 +137,9 @@ pub fn all() -> &'static [Entry] {
 }
 
 pub fn get(id: &str) -> Option<&'static Entry> {
-    all().iter().find(|e| e.id.eq_ignore_ascii_case(id))
+    let find = |id: &str| all().iter().find(|e| e.id.eq_ignore_ascii_case(id));
+    // "Clark Y" → "clarky": kimliklerde boşluk yoktur
+    find(id).or_else(|| find(&id.split_whitespace().collect::<String>()))
 }
 
 /// Ad/başlıkta geçen kelimelerin hepsini içeren girdiler (büyük/küçük harf

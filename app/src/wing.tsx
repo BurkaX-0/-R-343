@@ -1,4 +1,5 @@
 // Kanat çalışma alanı: bölüm tablosu, planform ve 3D görünüm, VLM sonuçları.
+import { DEFAULT_FUSE, DEFAULT_HT, DEFAULT_VT, scaleTail } from "./tail";
 import { useSummary } from "./summary";
 import { Bands, SolveError } from "./notice";
 import { useEffect, useState } from "preact/hooks";
@@ -94,6 +95,10 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
   const [xRefText, setXRefText] = useField("wing.xRefText", "");
   const [showWizard, setShowWizard] = useState(false);
   const [wiz, setWiz] = useField("wing.wiz", { span: "2", root: "0.30", taper: "0.6", sweep: "0", dihedral: "3", twist: "-2", rootFoil: "2412", tipFoil: "2412" });
+  const [withTail, setWithTail] = useField("wing.wizTail", true);
+  const [ht, setHt] = useField("plane.ht", DEFAULT_HT);
+  const [vt, setVt] = useField("plane.vt", DEFAULT_VT);
+  const [fuse, setFuse] = useField("plane.fuse", DEFAULT_FUSE);
   const [formError, setFormError] = useState<"wizardInvalid" | "wingFileInvalid" | null>(null);
   const ver = useDocVersion();
   useEffect(() => setFormError(null), [ver]);
@@ -156,10 +161,17 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
     const semi = b / 2, ct = cr * lam;
     const off = 0.25 * cr + semi * Math.tan((sw * Math.PI) / 180) - 0.25 * ct;
     const f = (v: number) => String(+v.toFixed(5));
-    setRows([
+    const next: Row[] = [
       { y: "0", chord: f(cr), offset: "0", dihedral: f(dih), twist: "0", airfoil: wiz.rootFoil },
       { y: f(semi), chord: f(ct), offset: f(off), dihedral: f(dih), twist: f(tw), airfoil: wiz.tipFoil },
-    ]);
+    ];
+    const rest = withTail && scaleTail(rows, next, ht, vt, fuse);
+    if (rest) {
+      setHt(rest.ht);
+      setVt(rest.vt);
+      setFuse(rest.fuse);
+    }
+    setRows(next);
     setShowWizard(false);
   };
 
@@ -355,6 +367,10 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
                   </label>
                 ))}
               </div>
+              <label class="check">
+                <input type="checkbox" checked={withTail} onChange={(e) => setWithTail(e.currentTarget.checked)} />
+                {t.wizardTail}
+              </label>
               <button class="primary" onClick={applyWizard}>
                 {t.applyWizard}
               </button>

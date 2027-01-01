@@ -183,7 +183,7 @@ export const fieldValue = <T,>(key: string, fallback: T): T => {
 };
 
 // Yalnız görünümü ya da yardımcı araçları etkileyen alanlar
-const COSMETIC = ["plane.view", "wing.wiz", "lift.search", "airfoil.cadChord"];
+const COSMETIC = ["plane.view", "wing.wiz", "wing.wizTail", "lift.search", "airfoil.cadChord"];
 /** Verilen öneklerle başlayan alanların imzası. Varsayılana elle geri yazılan alan, hiç yazılmamışla aynıdır. */
 export const inputsOf = (prefixes: string[]) =>
   JSON.stringify(

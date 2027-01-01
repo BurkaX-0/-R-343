@@ -11,23 +11,9 @@ import { Plot, Series } from "./plot";
 import { View3D } from "./view3d";
 import { ColorBar, PALETTES, ramp } from "./flow";
 import { Strings } from "./i18n";
+import { DEFAULT_FUSE, DEFAULT_HT, DEFAULT_VT, Tail } from "./tail";
 import { airfoilSpec, alphaList, DEFAULT_ROWS, num, Row } from "./wing";
 
-interface Tail {
-  on: boolean;
-  /** yatay kuyrukta tam açıklık, dikey kuyrukta yükseklik [m] */
-  span: string;
-  root: string;
-  tip: string;
-  /** uç hücum kenarının kökten geriye kaçıklığı [m] */
-  sweep: string;
-  x: string;
-  z: string;
-  incidence: string;
-  /** yalnız yatay kuyruk; V-kuyruk için büyük değer */
-  dihedral: string;
-  airfoil: string;
-}
 
 type CtlKind = "elevator" | "aileron" | "rudder";
 interface Ctl {
@@ -86,11 +72,8 @@ export interface PlaneResult {
   warnings: string[];
 }
 
-const DEFAULT_HT: Tail = { on: true, span: "0.60", root: "0.16", tip: "0.11", sweep: "0.03", x: "0.95", z: "0.05", incidence: "-1", dihedral: "0", airfoil: "0009" };
-const DEFAULT_VT: Tail = { on: true, span: "0.22", root: "0.18", tip: "0.10", sweep: "0.08", x: "0.93", z: "0.05", incidence: "0", dihedral: "0", airfoil: "0009" };
 const SURF_COLORS = ["var(--data)", "var(--test)", "var(--ink-2)"];
 
-const DEFAULT_FUSE = { on: true, length: "1.1", width: "0.10", height: "0.12", roundness: "round" };
 const DEFAULT_VIEW = { color: "dcp", alpha: "4", lines: true };
 const DEFAULT_EXTRA = { cda: "0", interference: "5" };
 
@@ -291,7 +274,7 @@ export function PlaneWorkspace({ t, wingRows, onWingRows, active }: { t: Strings
   const aspan = pts.length ? [pts[0].alpha, pts[pts.length - 1].alpha] : [0, 1];
 
   const unstable = res?.warnings.includes("statically_unstable") || res?.warnings.includes("directionally_unstable");
-  useSummary("navPlane", active, !busy && (res != null || error != null), error || !res ? t.sumError : unstable ? t.sumUnstable : `${t.staticMargin} ${num(sm, 0)} %`, error != null || !!unstable, ver);
+  useSummary("navPlane", active, !busy && (res != null || error != null), error || !res ? t.sumError : unstable ? t.sumUnstable : xRefText.trim() === "" ? t.sumNoCg : `${t.staticMargin} ${num(sm, 0)} %`, error != null || !!unstable, ver);
   return (
     <div class="workspace">
       <aside class="inputs wide">
@@ -398,6 +381,8 @@ export function PlaneWorkspace({ t, wingRows, onWingRows, active }: { t: Strings
         {res && st && (
           <section>
             <h3>{t.stabilityTitle}</h3>
+            {xRefText.trim() === "" && <p class="caution">{t.noCgNote}</p>}
+            {sm > 40 && <p class="caution">{t.marginHigh}</p>}
             <dl class="readout">
               <dt>CLα</dt>
               <dd>{num(st.clAlpha, 3)} /rad</dd>

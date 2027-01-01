@@ -6,7 +6,7 @@ import { FlowView } from "./flow";
 import { useDocVersion, useField } from "./project";
 import { Num, NumV, parseNum } from "./unitsys";
 import { apiError } from "./errors";
-import { alphaList } from "./wing";
+import { Row, airfoilSpec, alphaList } from "./wing";
 import { saveText } from "./files";
 import { AirfoilData, InviscidResult, PolarPoint, ViscousResult, call } from "./api";
 import { Plot, Series } from "./plot";
@@ -60,7 +60,7 @@ interface StoredPolar {
   pts: PolarPoint[];
 }
 
-export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean }) {
+export function AirfoilWorkspace({ t, active, rows, setRows }: { t: Strings; active: boolean; rows?: Row[]; setRows: (v: Row[]) => void }) {
   // ---- geometri ----
   const [designation, setDesignation] = useField("airfoil.designation", "2412");
   const [vertical, setVertical] = useField("airfoil.vertical", false);
@@ -194,6 +194,9 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
   };
 
   const mach = parseNum(machText);
+  // Kanat yalnız adla tanımlanan profil alır: düzenlenmiş geometri ve dosya aktarılamaz
+  const wingName = source === "lib" ? libId : designation;
+  const plain = source !== "file" && ![editT, editM, flapDeg].some((v) => v.trim() !== "") && (source === "lib" || (!vertical && !closedTe));
   const machValid = Number.isFinite(mach) && mach >= 0 && mach <= 0.8;
   const viscArgs = () => ({ x: foil!.x, y: foil!.y, re, ncrit, xtrUpper: xtrU, xtrLower: xtrL, xfoilMode, mach: machValid ? mach : 0 });
 
@@ -398,9 +401,9 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
               </label>
               <div class="field range">
                 <span>{t.thickness} %</span>
-                <input aria-label={t.min} inputMode="decimal" placeholder={t.min} value={libTMin} onInput={(e) => setLibTMin(e.currentTarget.value)} />
+                <input aria-label={t.thickMin} inputMode="decimal" placeholder={t.min} value={libTMin} onInput={(e) => setLibTMin(e.currentTarget.value)} />
                 <span class="dash">–</span>
-                <input aria-label={t.max} inputMode="decimal" placeholder={t.max} value={libTMax} onInput={(e) => setLibTMax(e.currentTarget.value)} />
+                <input aria-label={t.thickMax} inputMode="decimal" placeholder={t.max} value={libTMax} onInput={(e) => setLibTMax(e.currentTarget.value)} />
               </div>
               <ul class="liblist" role="listbox" aria-label={t.library} onKeyDown={libKey}>
                 {libHits.items.map((it, i) => (
@@ -421,6 +424,16 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
               <strong>{libId}</strong> {baseFoil.name}
             </p>
           )}
+          {rows && baseFoil && !rows.every((r) => airfoilSpec(r.airfoil).toLowerCase() === airfoilSpec(wingName).toLowerCase()) && (
+            plain ? (
+              <button class="plain to-wing" onClick={() => setRows(rows.map((r) => ({ ...r, airfoil: wingName })))}>
+                {t.useOnWing}
+              </button>
+            ) : (
+              <p class="note">{t.useOnWingPlain}</p>
+            )
+          )}
+          {rows && plain && rows.every((r) => airfoilSpec(r.airfoil).toLowerCase() === airfoilSpec(wingName).toLowerCase()) && <p class="note">{t.onWing(wingName)}</p>}
           {source === "naca" && (
             <>
               <label class="field">
@@ -501,14 +514,14 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
           <NumV label={t.alpha} step={0.5} min={-90} max={90} value={alpha} set={setAlpha} />
           <label class="field">
             <span>{t.machNumber}</span>
-            <input inputMode="decimal" value={machText} class={machValid ? "" : "invalid"} onInput={(e) => setMachText(e.currentTarget.value)} />
+            <input inputMode="decimal" value={machText} aria-invalid={!machValid || undefined} class={machValid ? "" : "invalid"} onInput={(e) => setMachText(e.currentTarget.value)} />
             <small class="hint">{machValid ? (mach > 0 ? t.machNote : t.incompressible) : t.machRange}</small>
           </label>
           {mode === "viscous" && (
             <>
               <label class="field">
                 <span>{t.reynolds}</span>
-                <input value={reText} class={reValid ? "" : "invalid"} onInput={(e) => setReText(e.currentTarget.value)} />
+                <input value={reText} aria-invalid={!reValid || undefined} class={reValid ? "" : "invalid"} onInput={(e) => setReText(e.currentTarget.value)} />
                 <small class="hint">{!reValid ? t.reRange : reList.length > 1 ? t.reListHint(reList.length) : fmtRe(re)}</small>
               </label>
               <button class="link" onClick={() => setShowReCalc((v) => !v)}>

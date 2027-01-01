@@ -31,7 +31,13 @@
     "homepage": "https://github.com/BurkaX-0/GR-343",
     "category": "Education",
     "license": "GPL-3.0-or-later",
-    "resources": { "../../LICENSE": "LICENSE.txt" },
+    "resources": {
+      "../../LICENSE": "LICENSE.txt",
+      "../../NOTICE.md": "NOTICE.txt",
+      "../../THIRD-PARTY.md": "THIRD-PARTY.txt",
+      "../../DATA-LICENSE.md": "DATA-LICENSE.txt",
+      "../../PRIVACY.md": "PRIVACY.txt"
+    },
     "copyright": "© 2026–2027 BurkaX-0",
     "shortDescription": "Wing, propeller and propulsion analysis",
     "longDescription": "Aerodynamics and electric propulsion analysis for fixed-wing, multirotor and VTOL aircraft.",
@@ -42,7 +48,7 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "nsis": { "installMode": "currentUser" }
+      "nsis": { "installMode": "currentUser", "installerHooks": "hooks.nsh" }
     }
   }
 }

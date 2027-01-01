@@ -90,7 +90,7 @@ function Start({ t, lang }: { t: Strings; lang: Lang }) {
           <h2>{t.newProject}</h2>
           <div class="vehicles">
             {VEHICLES.map(({ id, name, desc, Drawing }) => (
-              <button class="vehicle" key={id} onClick={() => newProject(id, freshName(t[name]))}>
+              <button class="vehicle" key={id} onClick={() => newProject(id, freshName(t[name]), { "airfoil.reText": "200000" })}>
                 <Drawing />
                 <span>
                   <strong>{t[name]}</strong>
@@ -179,6 +179,7 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
   const sums = useSummaries();
   useDocVersion();
   useEffect(() => clearSummaries, []);
+  useEffect(() => document.querySelector<HTMLElement>('.tabs [aria-current="page"]')?.focus(), []);
   const tabs = TABS[vehicle];
   const [active, setActive] = useState<HelpKey>(tabs[0]);
   const [wingRows, setWingRows] = useField<Row[]>("wing.rows", DEFAULT_ROWS);
@@ -249,7 +250,7 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
     const on = printing || active === k;
     switch (k) {
       case "airfoil":
-        return <AirfoilWorkspace t={t} active={on} />;
+        return <AirfoilWorkspace t={t} active={on} rows={vehicle === "multirotor" ? undefined : wingRows} setRows={setWingRows} />;
       case "navWing":
         return <WingWorkspace t={t} active={on} rows={wingRows} setRows={setWingRows} />;
       case "navPlane":

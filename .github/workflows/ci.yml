@@ -57,7 +57,7 @@ jobs:
         run: |
           $v = (Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           New-Item -ItemType Directory tasinabilir | Out-Null
-          Copy-Item target/release/gr-343.exe, LICENSE tasinabilir
+          Copy-Item target/release/gr-343.exe, LICENSE, NOTICE.md, THIRD-PARTY.md, DATA-LICENSE.md, PRIVACY.md tasinabilir
           Compress-Archive tasinabilir/* "target/release/bundle/nsis/GR-343_${v}_x64-portable.zip"
       # Sonuç yalnız bilgi verir: tarama yapılamazsa ya da uyarı çıkarsa iş durmaz
       - name: Microsoft Defender taraması
