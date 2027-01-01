@@ -1,6 +1,6 @@
 // İtki hattı, batarya ve ortam girişleri: İtki, Multirotor, Performans ve
 // Görev sekmelerinin ortak alanları. Değerler projede tutulur.
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { Strings } from "./i18n";
 import { fieldValue, useField } from "./project";
 import { Num, parseNum, Quantity, useQ } from "./unitsys";
@@ -92,7 +92,8 @@ export const need = (s: string) => {
 const whole = (s: string) => {
   const v = need(s);
   if (!Number.isInteger(v)) throw badInput("wholeNumbers");
-  return v;
+  // Çekirdek negatif ya da çok büyük tam sayıyı okuyamaz; sınır iletisini yine o verir
+  return Math.min(Math.max(v, 0), 1e6);
 };
 
 /** Alanlardan API girdisi; geçersiz sayı varsa hata fırlatır */
@@ -100,6 +101,8 @@ export function driveArgs(side: Side) {
   const m = fieldValue(`${side}.motor`, MOTOR[side]);
   const p = fieldValue(`${side}.prop`, PROP[side]);
   const e = fieldValue(`${side}.esc`, ESC);
+  // Kutu işaretli ama devir ve itki boşsa ayar henüz yok; biri yazılmışsa ikisi de gerekir
+  const calib = p.calib && (p.cRpm.trim() !== "" || p.cThrust.trim() !== "");
   return {
     motor: { kv: need(m.kv), rm: need(m.rm), i0: need(m.i0), v0: need(m.v0), iMax: opt(m.iMax) ?? 0, mass: need(m.mass), gear: need(m.gear) },
     prop: {
@@ -110,7 +113,7 @@ export function driveArgs(side: Side) {
       width: need(p.width),
       table: p.table,
       geometry: p.geometry,
-      calib: p.calib && opt(p.cRpm) && opt(p.cThrust) ? { rpm: need(p.cRpm), thrust: need(p.cThrust) * 0.00980665, power: opt(p.cPower) ?? 0 } : undefined,
+      calib: calib ? { rpm: need(p.cRpm), thrust: need(p.cThrust) * 0.00980665, power: opt(p.cPower) ?? 0 } : undefined,
     },
     escA: need(e.a),
     escR: opt(e.r),
@@ -133,6 +136,7 @@ const BUILTIN: MotorF[] = [
   { name: "T-Motor MN3508 KV380", kv: "380", rm: "205", i0: "0.4", v0: "10", iMax: "", mass: "82", gear: "1" },
   { name: "T-Motor MN3508 KV700", kv: "700", rm: "72", i0: "0.5", v0: "10", iMax: "", mass: "82", gear: "1" },
 ];
+const libSubs = new Set<() => void>();
 function library(): MotorF[] {
   try {
     const v = JSON.parse(localStorage.getItem(LIB) ?? "[]");
@@ -147,13 +151,21 @@ export function DriveInputs({ t, side, countLabel }: { t: Strings; side: Side; c
   const [p, setP] = useField<PropF>(`${side}.prop`, PROP[side]);
   const [esc, setEsc] = useField(`${side}.esc`, ESC);
   const [count, setCount] = useField(`${side}.count`, COUNT[side]);
+  // VTOL'de iki sayfa aynı listeyi kullanır: biri kaydedince öteki de yenilenir
   const [lib, setLib] = useState(library);
+  useEffect(() => {
+    const f = () => setLib(library());
+    libSubs.add(f);
+    return () => void libSubs.delete(f);
+  }, []);
   const M = (k: keyof MotorF, label: string, unit = "", optional = false, q?: Quantity) => <Num label={label} unit={q ? undefined : unit} q={q} value={m[k]} optional={optional} placeholder={optional ? t.unknown : undefined} set={(v) => setM({ ...m, [k]: v })} />;
   const P = (k: "diameter" | "pitch" | "blades" | "width" | "cRpm" | "cThrust" | "cPower", label: string, unit = "", optional = false, q?: Quantity) => <Num label={label} unit={q ? undefined : unit} q={q} value={p[k]} optional={optional} ok={k === "blades" ? Number.isInteger : undefined} set={(v) => setP({ ...p, [k]: v })} />;
-  const store = (list: MotorF[]) => {
+  const store = (add: MotorF[]) => {
+    const list = [...add, ...library().filter((q) => q.name !== m.name)];
     setLib(list);
     try {
       localStorage.setItem(LIB, JSON.stringify(list));
+      libSubs.forEach((f) => f());
     } catch {
       /* depolama kapalı */
     }
@@ -240,11 +252,11 @@ export function DriveInputs({ t, side, countLabel }: { t: Strings; side: Side; c
           <Num label={t.escR} unit="mΩ" value={esc.r} optional placeholder={t.auto} set={(v) => setEsc({ ...esc, r: v })} />
         </div>
         <div class="btnrow">
-          <button class="plain" disabled={!m.name.trim()} onClick={() => store([m, ...lib.filter((q) => q.name !== m.name)])}>
+          <button class="plain" disabled={!m.name.trim()} onClick={() => store([m])}>
             {t.saveMotor}
           </button>
           {lib.some((q) => q.name === m.name) && (
-            <button class="plain" onClick={() => store(lib.filter((q) => q.name !== m.name))}>
+            <button class="plain" onClick={() => store([])}>
               {t.deleteMotor}
             </button>
           )}
@@ -346,6 +358,12 @@ export function Warnings({ t, list }: { t: Strings; list: string[] }) {
     </>
   );
 }
+
+/** Gaz çizelgesinin CSV satırları: ekrandaki sütunlar (SI) ve ayrıntıları */
+export const throttleCsv = (rows: OpPoint[]) => [
+  "throttle,rpm,thrust_g,motor_A,input_W,g/W,motor_eta,motor_C,thrust_N,motor_V,motor_W,shaft_W,battery_W,battery_V,prop_eta",
+  ...rows.map((r) => [r.throttle, r.rpm, grams(r.thrust), r.iMotor, r.pElec + r.escLoss, r.gPerW, r.etaMotor, r.motorTemp, r.thrust, r.vMotor, r.pElec, r.pShaft, r.pBattTotal, r.vBatt, r.prop.eta].join(",")),
+];
 
 /** Gaz–itki–akım çizelgesi */
 export function ThrottleTable({ t, rows }: { t: Strings; rows: OpPoint[] }) {

@@ -2,7 +2,8 @@
 // sonradan değişen sayfanın sonucu "eski" sayılır (gizli sayfa çözülmez).
 import { useEffect, useState } from "preact/hooks";
 import { HelpKey } from "./help";
-import { inputsOf } from "./project";
+import { DEFAULT_AERO } from "./performance";
+import { fieldValue, inputsOf } from "./project";
 
 const PLANE = ["wing.rows", "plane."];
 const POWER = ["fwd.", "bat", "env"];
@@ -18,6 +19,11 @@ const INPUTS: Record<HelpKey, string[]> = {
   navMultirotor: LIFT,
   navLift: LIFT,
 };
+/** Uçak değerleri elle girildiyse geometri performansı ve görevi etkilemez */
+const signature = (k: HelpKey) => {
+  const manual = (k === "navPerformance" || k === "navMission") && fieldValue("perf.aero", DEFAULT_AERO).source === "manual";
+  return inputsOf(manual ? INPUTS[k].filter((p) => !PLANE.includes(p)).concat("plane.massText") : INPUTS[k]);
+};
 
 interface Entry {
   text: string;
@@ -32,7 +38,7 @@ export const clearSummaries = () => {
   store.clear();
   ping();
 };
-export const isOld = (k: HelpKey) => store.has(k) && store.get(k)!.inputs !== inputsOf(INPUTS[k]);
+export const isOld = (k: HelpKey) => store.has(k) && store.get(k)!.inputs !== signature(k);
 
 export function useSummaries() {
   const [, bump] = useState(0);
@@ -50,9 +56,16 @@ export function useSummary(key: HelpKey, active: boolean, ready: boolean, text: 
   useEffect(() => {
     if (!active || !ready) return;
     const timer = setTimeout(() => {
-      store.set(key, { text, bad, inputs: inputsOf(INPUTS[key]) });
+      store.set(key, { text, bad, inputs: signature(key) });
       ping();
     }, 450);
     return () => clearTimeout(timer);
   }, [key, active, ready, text, bad, version]);
+  // Dil ya da birim değişince gizli sayfanın metni de yenilenir; girdi imzası aynı kalır
+  useEffect(() => {
+    const old = store.get(key);
+    if (active || !ready || !old || (old.text === text && old.bad === bad)) return;
+    store.set(key, { ...old, text, bad });
+    ping();
+  }, [key, active, ready, text, bad]);
 }

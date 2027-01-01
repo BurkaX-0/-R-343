@@ -7,7 +7,7 @@ import { Plot, Series } from "./plot";
 import { Num, useQ } from "./unitsys";
 import { saveText } from "./files";
 import { useSolve } from "./useSolve";
-import { BatteryInfo, BatteryInputs, batteryArgs, clock, driveArgs, DriveInputs, EnvInputs, envArgs, grams, n, need, OpPoint, ThrottleTable, Warnings } from "./drive";
+import { BatteryInfo, BatteryInputs, batteryArgs, clock, driveArgs, DriveInputs, EnvInputs, envArgs, grams, n, need, OpPoint, throttleCsv, ThrottleTable, Warnings } from "./drive";
 
 interface Train {
   full: OpPoint;
@@ -37,8 +37,7 @@ export function PropulsionWorkspace({ t, active }: { t: Strings; active: boolean
   const curve = (k: "ct" | "cp" | "eta"): Series[] => (prop.res?.curves ?? []).map((c, i) => ({ x: c.points.map((p) => p.j), y: c.points.map((p) => (k === "eta" && p.ct <= 0 ? NaN : p[k])), color: COL[i], label: `${c.rpm} rpm` }));
   const csv = () => {
     if (!res) return;
-    const l = ["throttle,rpm,thrust_N,motor_A,motor_V,elec_W,shaft_W,battery_W,battery_V,motor_eta,prop_eta,motor_C"];
-    for (const r of tb) l.push([r.throttle, r.rpm, r.thrust, r.iMotor, r.vMotor, r.pElec, r.pShaft, r.pBattTotal, r.vBatt, r.etaMotor, r.prop.eta, r.motorTemp].join(","));
+    const l = throttleCsv(tb);
     l.push("", "speed_m/s,max_thrust_N,prop_eta,battery_W,rpm");
     for (const r of res.speeds) l.push([r.v, r.thrust, r.eta, r.power, r.rpm].join(","));
     void saveText(l.join("\n"), "propulsion.csv", "text/csv");

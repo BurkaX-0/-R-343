@@ -38,7 +38,10 @@ async function send<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(args),
   });
-  const body = await res.json();
+  // Sunucu kapalıyken ara sunucu boş ya da düz metin yanıt verir
+  const body = await res.json().catch(() => {
+    throw new Error("Failed to fetch");
+  });
   if (!res.ok) throw new Error(body.error ?? res.statusText);
   return body as T;
 }

@@ -65,9 +65,12 @@ export function useQ() {
 
 /** Ondalık virgül ve tipografik eksi kabul edilir; boş metin sayı değildir (NaN) */
 export const parseNum = (s: string): number => {
-  const v = String(s).trim().replace(",", ".").replace("−", "-");
-  return v === "" ? NaN : Number(v);
+  const v = String(s).trim().replace(",", ".").replace(/−/g, "-");
+  // Number() onaltılık (0x10) ve "Infinity" yazımını da kabul eder
+  return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(v) ? Number(v) : NaN;
 };
+/** Bileşen dışında (hata iletileri) seçili birimle gösterim */
+export const inUnits = (q: Quantity, si: number): [number, string] => [current === "us" ? si * TABLE[q].k + (TABLE[q].off ?? 0) : si, TABLE[q][current]];
 const show = (si: string, q?: Quantity, digits = 5) => {
   if (!q || current === "si") return si;
   const v = parseNum(si);
