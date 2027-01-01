@@ -68,7 +68,9 @@ export async function aeroArgs(): Promise<Aero> {
   }
   const r = await memo.res;
   const clMax = a.clMax.trim() ? need(a.clMax) : (r.clMax?.cl ?? 1.2);
-  const polar = r.points.filter((p) => p.cd != null && p.cl <= clMax * 1.02 && p.cl > -0.3).map((p) => [p.cl, p.cd as number] as [number, number]);
+  // Geçersiz CL max'ı çekirdek bildirir; polar boşalırsa ileti başka alanı suçlar
+  const top = clMax >= 0.1 ? clMax * 1.02 : Infinity;
+  const polar = r.points.filter((p) => p.cd != null && p.cl <= top && p.cl > -0.3).map((p) => [p.cl, p.cd as number] as [number, number]);
   return { mass, area: r.reference.area, span: r.reference.span, clMax, polar, clAlpha: r.stability.clAlpha };
 }
 
