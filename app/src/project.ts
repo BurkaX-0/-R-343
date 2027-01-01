@@ -124,6 +124,8 @@ export function useField<T>(key: string, init: T): [T, (v: T | ((p: T) => T)) =>
     if (last && last.key === key && now - last.at < 900 && !redoStack.length) {
       last.after = after;
       last.at = now;
+      // Hemen geri alınan değişiklik (kutuyu işaretleyip kaldırma) boş adım bırakmasın
+      if (same(last.before, after)) undoStack.pop();
     } else undoStack.push({ key, had: key in doc, before, after, at: now, group: g });
     if (undoStack.length > 300) undoStack.shift();
     redoStack = [];
@@ -175,15 +177,18 @@ export function useDocVersion(): number {
 }
 
 /** Birden çok alanı değiştiren işlemler (kanat/uçak dosyası açma) için okuma */
-export const fieldValue = <T,>(key: string, fallback: T): T => valueOf(key, key in defaults ? defaults[key] : fallback) as T;
+export const fieldValue = <T,>(key: string, fallback: T): T => {
+  if (!(key in defaults)) defaults[key] = fallback;
+  return valueOf(key, defaults[key]) as T;
+};
 
 // Yalnız görünümü ya da yardımcı araçları etkileyen alanlar
 const COSMETIC = ["plane.view", "wing.wiz", "lift.search", "airfoil.cadChord"];
-/** Verilen öneklerle başlayan alanların imzası */
+/** Verilen öneklerle başlayan alanların imzası. Varsayılana elle geri yazılan alan, hiç yazılmamışla aynıdır. */
 export const inputsOf = (prefixes: string[]) =>
   JSON.stringify(
     Object.keys(doc)
-      .filter((k) => !COSMETIC.includes(k) && prefixes.some((p) => k.startsWith(p)))
+      .filter((k) => !COSMETIC.includes(k) && prefixes.some((p) => k.startsWith(p)) && !(k in defaults && same(doc[k], defaults[k])))
       .sort()
       .map((k) => [k, doc[k]]),
   );
