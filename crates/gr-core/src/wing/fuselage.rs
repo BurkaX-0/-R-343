@@ -63,8 +63,10 @@ impl Fuselage {
     }
     /// (ΔCmα, ΔCnβ) [1/rad]; moment eksenden bağımsız çift
     pub fn moment_slopes(&self, s: f64, c: f64, b: f64) -> (f64, f64) {
+        // Görünür kütle, çapraz akışa dik genişliğin karesiyle orantılı: yunuslamada
+        // w² (DATCOM: (k₂−k₁)·π/2·∫w²dx), sapmada h². Dairesel kesitte ikisi eşit.
         let m = 2.0 * self.munk() * self.volume() / s;
-        (m / c, -m / b)
+        (m * self.width / self.height / c, -m * self.height / self.width / b)
     }
 }
 
@@ -86,5 +88,15 @@ mod tests {
         assert!(Fuselage { roundness: 0.0, ..g }.cda(15.0, 1.46e-5) > g.cda(15.0, 1.46e-5));
         let (cma, cnb) = g.moment_slopes(0.4, 0.25, 1.6);
         assert!(cma > 0.0 && cnb < 0.0);
+    }
+
+    /// Yassı gövde: yunuslama w², sapma h² ile ölçeklenir (elips kesit)
+    #[test]
+    fn flat_body_moments_scale_with_facing_width() {
+        let g = Fuselage { length: 1.2, width: 0.2, height: 0.1, roundness: 1.0, laminar: 0.0 };
+        let (cma, cnb) = g.moment_slopes(0.4, 0.25, 1.6);
+        let base = 0.5 * PI * g.munk() * 0.70 * g.length / 0.4;
+        assert!((cma - base * 0.2 * 0.2 / 0.25).abs() < 1e-12, "{cma}");
+        assert!((cnb + base * 0.1 * 0.1 / 1.6).abs() < 1e-12, "{cnb}");
     }
 }

@@ -60,5 +60,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Etiket ile uygulama sürümü ayrışmasın (v0.9.0 ya da v0.9.0-beta → 0.9.0)
+          v="${GITHUB_REF_NAME#v}"
+          ls *"_${v%%-*}_"*.exe || { echo "Etiket $GITHUB_REF_NAME yükleyicinin sürümüyle uyuşmuyor:"; ls; exit 1; }
           sha256sum *.exe | tee SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" *.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "ΓR-343 ${GITHUB_REF_NAME#v}" --generate-notes

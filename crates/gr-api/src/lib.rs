@@ -1,6 +1,7 @@
 //! Arayüz komutları. Her komut JSON girdi alır, JSON çıktı verir.
 //! Tauri (`call`) ve geliştirme sunucusu (`/api/<komut>`) aynı `dispatch`'i kullanır.
 
+mod flow;
 mod systems;
 
 use gr_core::airfoil::{
@@ -182,6 +183,9 @@ fn default_laminar() -> f64 {
 #[serde(rename_all = "camelCase")]
 struct PlaneArgs {
     surfaces: Vec<SurfaceArgs>,
+    /// 3B görünüm için akış çizgisi sayısı (yüzey başına üst/alt); 0 = yok
+    #[serde(default)]
+    flow_lines: usize,
     #[serde(default)]
     fuselage: Option<FuselageArgs>,
     /// İniş takımı, anten vb. ek sürükleme alanı [m²]
@@ -554,6 +558,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 }),
             })
         }
+        "flow_field" | "heat" => flow::dispatch(cmd, input),
         "prop" | "powertrain" | "copter" | "performance" | "mission" | "suggest" => systems::dispatch(cmd, input),
         "export_dxf" => {
             #[derive(Deserialize)]
@@ -689,7 +694,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             }
             // CDv: profil + gövde + girişim + ek alanlar
             let drag = |r: &gr_core::wing::plane::PlaneResult| if a.viscous { let (d, n) = p.profile_drag(r, &sets, a.speed, nu); (Some(d * (1.0 + a.interference) + cd_body), n) } else { (None, 0) };
-            let cl_max = if a.viscous { p.cl_max_critical(&sets[0], a.speed, nu) } else { None };
+            let cl_max = if a.viscous { p.cl_max_critical(&sets[0], a.speed, nu, elevator) } else { None };
             let level_speed = |cl: f64| -> Value {
                 match a.mass {
                     Some(m) if m > 0.0 && cl > 1e-6 => json!((2.0 * m * 9.80665 / (rho * area * cl)).sqrt()),
@@ -714,14 +719,39 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             let st = p.stability(0.0);
             let trim = if st.cm_alpha.abs() > 1e-9 {
                 // Cm(α) = Cm(0) + Cmα·α (Cmα 1/rad)
-                let at = (-r0.cm / st.cm_alpha).to_degrees();
-                let rt = at_state(at, 0.0);
+                // ve birkaç kiriş adımı: büyük α'da Cm(α) doğrudan sapar
+                let mut at = (-r0.cm / st.cm_alpha).to_degrees();
+                let mut rt = at_state(at, 0.0);
+                for _ in 0..4 {
+                    if rt.cm.abs() < 1e-7 || !(at.abs() <= 45.0) {
+                        break;
+                    }
+                    at -= (rt.cm / st.cm_alpha).to_degrees();
+                    rt = at_state(at, 0.0);
+                }
                 if at.abs() <= 25.0 { json!({"alpha": at, "cl": rt.cl, "cdi": rt.cdi, "speed": level_speed(rt.cl)}) } else { Value::Null }
             } else {
                 Value::Null
             };
             let sa = a.span_alpha.unwrap_or(alphas[alphas.len() / 2]);
             let rs = at_state(sa, a.beta);
+            let lines = if a.flow_lines > 0 {
+                let r3 = |v: f64| (v * 1e4).round() / 1e4;
+                json!(p.streamlines(&rs, a.flow_lines.min(30), a.beta).iter().map(|l| l.iter().map(|q| q.map(r3)).collect::<Vec<_>>()).collect::<Vec<_>>())
+            } else {
+                json!([])
+            };
+            // Yerel h: düz levha, geçiş Re_x = 5·10⁵ (laminer 0.332, türbülanslı 0.0296)
+            let gas = gr_core::airfoil::field::Gas::air(atm.density, atm.dynamic_viscosity, atm.temperature);
+            let heat: Vec<f64> = p
+                .panel_run()
+                .iter()
+                .map(|x| {
+                    let re = a.speed * x / gas.nu;
+                    let nu = if re < 5e5 { 0.332 * re.sqrt() } else { 0.0296 * re.powf(0.8) } * gas.pr.powf(1.0 / 3.0);
+                    (nu * gas.k / x * 10.0).round() / 10.0
+                })
+                .collect();
             let quads: Vec<Value> = p.panel_quads().iter().zip(&rs.dcp).map(|(q, d)| json!({"p": q, "dcp": d})).collect();
             // Verilen hızda düz uçuş: irtifa dümeniyle (α, δe)
             let mass = a.mass.filter(|m| *m > 0.0 && m.is_finite());
@@ -765,7 +795,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                         // Raymer, tek motorlu pervaneli: R̄x 0.25, R̄y 0.38, R̄z 0.39
                         let quads = p.panel_quads();
                         let xs = quads.iter().flatten().map(|q| q[0]);
-                        let len = xs.clone().fold(f64::MIN, f64::max) - xs.fold(f64::MAX, f64::min);
+                        let len = (xs.clone().fold(f64::MIN, f64::max) - xs.fold(f64::MAX, f64::min)).max(a.fuselage.as_ref().map_or(0.0, |f| f.length));
                         let i = |d: f64, r: f64| m * (d * r / 2.0).powi(2);
                         dynamics::Inertia { mass: m, ixx: i(rf.span, 0.25), iyy: i(len, 0.38), izz: i(0.5 * (rf.span + len), 0.39), ixz: 0.0 }
                     }
@@ -821,7 +851,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 "stability": {"clAlpha": st.cl_alpha, "cmAlpha": st.cm_alpha, "xNp": st.x_np, "staticMargin": st.static_margin,
                     "cyBeta": st.cy_beta, "clBeta": st.cl_beta, "cnBeta": st.cn_beta},
                 "trim": trim, "fuselage": body, "clMax": cl_max.map(|c| json!({"alpha": c.0, "cl": c.1})), "level": level, "dynamics": dynamics_out, "controls": ctl,
-                "view": {"alpha": sa, "quads": quads},
+                "view": {"alpha": sa, "quads": quads, "lines": lines, "heat": heat},
                 "warnings": warnings,
             }))
         }
@@ -1168,6 +1198,64 @@ mod tests {
         assert_eq!(names, ["short_period", "phugoid"], "{}", p["dynamics"]);
         assert!(p["dynamics"]["lateral"].as_array().unwrap().iter().any(|m| m["name"] == "dutch_roll"));
         assert!(dispatch("plane_solve", json!({"surfaces": [{"kind": "fin", "sections": rect(0.2, 0.15)}]})).is_err());
+    }
+
+    /// Montaj açısı büyük kuyruk: denge açısında Cm gerçekten sıfır
+    /// (iki noktadan doğrusal kestirim α ≈ 25°'de Cm = −0.073 bırakıyordu)
+    #[test]
+    fn plane_trim_has_zero_moment() {
+        let rect = |semi: f64, c: f64| json!([{"y": 0.0, "chord": c}, {"y": semi, "chord": c}]);
+        let mut v = json!({"surfaces": [
+            {"kind": "wing", "sections": rect(1.0, 0.25)},
+            {"kind": "htail", "sections": rect(0.3, 0.15), "x": 0.9, "z": 0.1, "incidence": -12.0}],
+            "fuselage": {"length": 1.2, "width": 0.1, "height": 0.1}, "xRef": 0.08, "nc": 6, "nHalf": 10});
+        let p = dispatch("plane_solve", v.clone()).unwrap();
+        let at = p["trim"]["alpha"].as_f64().unwrap();
+        assert!(at > 10.0, "{at}");
+        v["alphas"] = json!([at]);
+        let cm = dispatch("plane_solve", v).unwrap()["points"][0]["cm"].as_f64().unwrap();
+        assert!(cm.abs() < 1e-4, "α {at}: Cm {cm}");
+    }
+
+    /// Dengeli CL max: kuyruk aşağı yükü düşer; negatif Cl'de tutunma kaybeden
+    /// kuyruk bildirilir; kestirilen eylemsizlik gövde boyunu kullanır.
+    #[test]
+    fn plane_trimmed_cl_max_and_tail_stall() {
+        let w = |semi: f64, c: f64, a: &str| json!([{"y": 0.0, "chord": c, "airfoil": a}, {"y": semi, "chord": c, "airfoil": a}]);
+        let mut v = json!({"surfaces": [
+            {"kind": "wing", "sections": w(1.0, 0.25, "naca:0012"), "incidence": 1.0},
+            {"kind": "htail", "sections": w(0.3, 0.25, "naca:0012"), "x": 0.9, "z": 0.2, "incidence": 0.0}],
+            "fuselage": {"length": 2.0, "width": 0.1, "height": 0.1}, "viscous": true, "speed": 15.0, "mass": 1.5, "xRef": 0.08, "nc": 6, "nHalf": 10, "alphas": [0.0]});
+        let free = dispatch("plane_solve", v.clone()).unwrap();
+        v["controls"] = json!([{"kind": "elevator", "hinge": 0.6, "eta1": 1.0}]);
+        let trimmed = dispatch("plane_solve", v.clone()).unwrap();
+        let cl = |p: &Value| p["clMax"]["cl"].as_f64().unwrap();
+        assert!(cl(&trimmed) < cl(&free) - 0.05, "{} {}", cl(&trimmed), cl(&free));
+        let iyy = free["dynamics"]["inertia"]["iyy"].as_f64().unwrap();
+        assert!((iyy - 1.5 * (2.0f64 * 0.38 / 2.0).powi(2)).abs() < 1e-9, "{iyy}");
+        assert_eq!(trimmed["points"][0]["stalled"], 0);
+        v["surfaces"][1]["incidence"] = json!(-20.0);
+        v["alphas"] = json!([-4.0]);
+        assert!(dispatch("plane_solve", v).unwrap()["points"][0]["stalled"].as_u64().unwrap() > 0);
+    }
+
+    /// panic = abort: bozuk girdi masaüstü uygulamasını kapatmamalı
+    #[test]
+    fn malformed_geometry_is_an_error() {
+        for t in ["1e19 1e19\n", "A\n9223372036854775808 9223372036854775808\n0 0\n1 1\n", "A\n1e300 5\n"] {
+            assert!(dispatch("load_dat", json!({"text": t})).is_err());
+        }
+        let line: Vec<f64> = (0..20).map(|i| i as f64 / 19.0).collect();
+        let huge: Vec<f64> = (0..60).map(|i| 1e308 * (i as f64 * 0.1).cos()).collect();
+        let huge_y: Vec<f64> = (0..60).map(|i| 1e307 * (i as f64 * 0.1).sin()).collect();
+        for (x, y) in [(line, vec![0.0; 20]), (huge, huge_y)] {
+            for c in ["export_dxf", "edit_airfoil", "inviscid", "viscous", "polar", "export_dat"] {
+                let r = dispatch(c, json!({"name": "q", "x": x, "y": y, "chordMm": 100.0, "flapDeg": 10.0, "thicknessScale": 1.2, "alphas": [0.0], "re": 1e5}));
+                assert!(r.is_err(), "{c}");
+            }
+        }
+        let y0 = json!([{"y": 0.2, "chord": 0.3}, {"y": 1.0, "chord": 0.2}]);
+        assert!(dispatch("wing_solve", json!({"sections": y0, "alphas": [3.0]})).unwrap_err().contains("RootNotAtZero"));
     }
 
     #[test]

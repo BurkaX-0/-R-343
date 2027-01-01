@@ -11,6 +11,7 @@ Kaynak: uçuş testi uçaklarının boya düzeni + teknik resim. Amaç: mühendi
 | ink-2 | `#5A6875` | ikincil metin, ölçü çizgileri |
 | rule | `#C5CED6` | ayırıcılar, ızgara |
 | test | `#D4461A` | yalnızca seçim/vurgu/odak (uçuş testi turuncusu) |
+| test-text | `#B93A12` | hata ve uyarı metni (kontrast ≥ 4.5) |
 | data | `#2A5C8A` | grafik ana serisi |
 
 ## Yazı

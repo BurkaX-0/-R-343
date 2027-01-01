@@ -8,6 +8,7 @@ pub mod compressible;
 pub mod db;
 pub mod dxf;
 pub mod edit;
+pub mod field;
 pub mod io;
 pub mod naca;
 pub mod panel;
@@ -74,6 +75,13 @@ impl Airfoil {
         if xs.len() < 10 {
             return Err(GeometryError::DuplicatePoints);
         }
+        // Boyut ve alan denetimi: düz çizgi, üst üste katlanan ya da aşırı
+        // büyük/küçük koordinatlar aşağıdaki hesapları (veter, spline) bozar.
+        let span = |v: &[f64]| v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min);
+        let size = span(&xs).hypot(span(&ys));
+        if !(1e-6..=1e9).contains(&size) || xs.iter().chain(&ys).any(|v| v.abs() > 1e9) {
+            return Err(GeometryError::Parse("coordinates too large or too small".into()));
+        }
         // Yön: Selig düzeni saat yönünün tersidir (işaretli alan > 0).
         // Ters sıralı dosyalar (önce alt yüzey) otomatik çevrilir.
         let n = xs.len();
@@ -81,11 +89,23 @@ impl Airfoil {
             let j = (i + 1) % n;
             xs[i] * ys[j] - xs[j] * ys[i]
         }).sum();
+        if 0.5 * area.abs() < 1e-5 * size * size {
+            return Err(GeometryError::Parse("contour encloses no area".into()));
+        }
         if area < 0.0 {
             xs.reverse();
             ys.reverse();
         }
-        Ok(Airfoil { name: name.into(), x: xs, y: ys })
+        let a = Airfoil { name: name.into(), x: xs, y: ys };
+        // Veter tanımlı olmalı: hücum kenarı konturun içinde, firar kenarından uzakta
+        let (s, sx, sy) = a.splines();
+        let (t, end) = (a.le_param(&s, &sx, &sy), s[a.len() - 1]);
+        let (xt, yt) = a.te_midpoint();
+        let chord = (sx.eval(t).0 - xt).hypot(sy.eval(t).0 - yt);
+        if !(t > 0.02 * end && t < 0.98 * end && chord > 0.05 * size) {
+            return Err(GeometryError::Parse("no leading edge found; points must run from trailing edge around the leading edge".into()));
+        }
+        Ok(a)
     }
 
     pub fn len(&self) -> usize {
@@ -131,7 +151,7 @@ impl Airfoil {
             .max_by(|&a, &b| {
                 let da = (self.x[a] - xt).hypot(self.y[a] - yt);
                 let db = (self.x[b] - xt).hypot(self.y[b] - yt);
-                da.partial_cmp(&db).unwrap()
+                da.total_cmp(&db)
             })
             .unwrap();
         let lo_i = far.saturating_sub(2);
@@ -187,7 +207,7 @@ impl Airfoil {
         let s_le = self.le_param(&s, &sx, &sy);
         let s_end = *s.last().unwrap();
         // Üst ve alt yüzeye düğümleri yay uzunluğu oranında böl
-        let n_up = ((n - 1) as f64 * s_le / s_end).round() as usize;
+        let n_up = (((n - 1) as f64 * s_le / s_end).round() as usize).clamp(1, n - 2);
         let n_lo = n - 1 - n_up;
         let mut x = Vec::with_capacity(n);
         let mut y = Vec::with_capacity(n);

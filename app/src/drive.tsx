@@ -3,8 +3,8 @@
 import { useState } from "preact/hooks";
 import { Strings } from "./i18n";
 import { fieldValue, useField } from "./project";
-import { Num, useQ } from "./unitsys";
-import { parseNum } from "./wing";
+import { Num, parseNum, Quantity, useQ } from "./unitsys";
+import { badInput } from "./useSolve";
 
 export interface MotorF {
   name: string;
@@ -60,10 +60,17 @@ const COUNT: Record<Side, string> = { fwd: "1", lift: "4" };
 const BATTERY: BatteryF = { chemistry: "lipo", series: "3", parallel: "1", cellAh: "5", cRate: "45", rCell: "", temp: "25" };
 const ENV: EnvF = { altitude: "0", deltaT: "0", avionics: "5", reserve: "20" };
 
-const opt = (s: string) => (s.trim() === "" ? undefined : parseNum(s));
-const need = (s: string) => {
+const opt = (s: string) => (s.trim() === "" ? undefined : need(s));
+/** Zorunlu sayı; boş ya da geçersizse hesap çağrılmaz */
+export const need = (s: string) => {
   const v = parseNum(s);
-  if (!Number.isFinite(v)) throw new Error("number");
+  if (!Number.isFinite(v)) throw badInput();
+  return v;
+};
+
+const whole = (s: string) => {
+  const v = need(s);
+  if (!Number.isInteger(v)) throw badInput("wholeNumbers");
   return v;
 };
 
@@ -77,7 +84,7 @@ export function driveArgs(side: Side) {
     prop: {
       diameter: need(p.diameter),
       pitch: need(p.pitch),
-      blades: Math.round(need(p.blades)),
+      blades: whole(p.blades),
       family: p.family,
       width: need(p.width),
       table: p.table,
@@ -86,12 +93,12 @@ export function driveArgs(side: Side) {
     },
     escA: need(e.a),
     escR: opt(e.r),
-    count: Math.round(need(fieldValue(`${side}.count`, COUNT[side]))),
+    count: whole(fieldValue(`${side}.count`, COUNT[side])),
   };
 }
 export function batteryArgs() {
   const b = fieldValue("bat", BATTERY);
-  return { chemistry: b.chemistry, series: Math.round(need(b.series)), parallel: Math.round(need(b.parallel)), cellAh: need(b.cellAh), cRate: need(b.cRate), rCell: opt(b.rCell), temp: need(b.temp) };
+  return { chemistry: b.chemistry, series: whole(b.series), parallel: whole(b.parallel), cellAh: need(b.cellAh), cRate: need(b.cRate), rCell: opt(b.rCell), temp: need(b.temp) };
 }
 export function envArgs() {
   const e = fieldValue("env", ENV);
@@ -120,8 +127,8 @@ export function DriveInputs({ t, side, countLabel }: { t: Strings; side: Side; c
   const [esc, setEsc] = useField(`${side}.esc`, ESC);
   const [count, setCount] = useField(`${side}.count`, COUNT[side]);
   const [lib, setLib] = useState(library);
-  const M = (k: keyof MotorF, label: string, unit = "", optional = false) => <Num label={label} unit={unit} value={m[k]} optional={optional} placeholder={optional ? t.unknown : undefined} set={(v) => setM({ ...m, [k]: v })} />;
-  const P = (k: "diameter" | "pitch" | "blades" | "width" | "cRpm" | "cThrust" | "cPower", label: string, unit = "", optional = false) => <Num label={label} unit={unit} value={p[k]} optional={optional} set={(v) => setP({ ...p, [k]: v })} />;
+  const M = (k: keyof MotorF, label: string, unit = "", optional = false, q?: Quantity) => <Num label={label} unit={q ? undefined : unit} q={q} value={m[k]} optional={optional} placeholder={optional ? t.unknown : undefined} set={(v) => setM({ ...m, [k]: v })} />;
+  const P = (k: "diameter" | "pitch" | "blades" | "width" | "cRpm" | "cThrust" | "cPower", label: string, unit = "", optional = false, q?: Quantity) => <Num label={label} unit={q ? undefined : unit} q={q} value={p[k]} optional={optional} ok={k === "blades" ? Number.isInteger : undefined} set={(v) => setP({ ...p, [k]: v })} />;
   const store = (list: MotorF[]) => {
     setLib(list);
     try {
@@ -146,7 +153,7 @@ export function DriveInputs({ t, side, countLabel }: { t: Strings; side: Side; c
               <option value="slowfly">{t.familySlow}</option>
             </select>
           </label>
-          <Num label={countLabel} value={count} set={setCount} />
+          <Num label={countLabel} ok={Number.isInteger} value={count} set={setCount} />
           {P("width", t.bladeWidth)}
         </div>
         <details class="edit">
@@ -158,7 +165,7 @@ export function DriveInputs({ t, side, countLabel }: { t: Strings; side: Side; c
           {p.calib && (
             <div class="row3">
               {P("cRpm", t.rpm)}
-              {P("cThrust", t.thrust, "g")}
+              {P("cThrust", t.thrust, "", false, "gram")}
               {P("cPower", t.shaftPower, "W", true)}
             </div>
           )}
@@ -203,7 +210,7 @@ export function DriveInputs({ t, side, countLabel }: { t: Strings; side: Side; c
           {M("i0", t.noLoadI, "A")}
           {M("v0", t.noLoadV, "V")}
           {M("iMax", t.iLimit, "A", true)}
-          {M("mass", t.mass, "g")}
+          {M("mass", t.mass, "", false, "gram")}
           {M("gear", t.gearRatio)}
           <Num label={t.escLimit} unit="A" value={esc.a} set={(v) => setEsc({ ...esc, a: v })} />
           <Num label={t.escR} unit="mΩ" value={esc.r} optional placeholder={t.auto} set={(v) => setEsc({ ...esc, r: v })} />
@@ -225,7 +232,7 @@ export function DriveInputs({ t, side, countLabel }: { t: Strings; side: Side; c
 
 export function BatteryInputs({ t }: { t: Strings }) {
   const [b, setB] = useField<BatteryF>("bat", BATTERY);
-  const B = (k: "series" | "parallel" | "cellAh" | "cRate" | "rCell", label: string, unit = "", optional = false) => <Num label={label} unit={unit} value={b[k]} optional={optional} placeholder={optional ? t.auto : undefined} set={(v) => setB({ ...b, [k]: v })} />;
+  const B = (k: "series" | "parallel" | "cellAh" | "cRate" | "rCell", label: string, unit = "", optional = false) => <Num label={label} unit={unit} value={b[k]} optional={optional} placeholder={optional ? t.auto : undefined} ok={k === "series" || k === "parallel" ? Number.isInteger : undefined} set={(v) => setB({ ...b, [k]: v })} />;
   return (
     <section>
       <h3>{t.battery}</h3>
@@ -256,7 +263,7 @@ export function EnvInputs({ t }: { t: Strings }) {
       <h3>{t.conditions}</h3>
       <div class="grid2f">
         <Num label={t.altitude} q="alt" value={e.altitude} set={(v) => setE({ ...e, altitude: v })} />
-        <Num label={t.isaOffset} unit="K" value={e.deltaT} set={(v) => setE({ ...e, deltaT: v })} />
+        <Num label={t.isaOffset} q="dtemp" value={e.deltaT} set={(v) => setE({ ...e, deltaT: v })} />
         <Num label={t.avionics} unit="W" value={e.avionics} set={(v) => setE({ ...e, avionics: v })} />
         <Num label={t.reserve} unit="%" value={e.reserve} set={(v) => setE({ ...e, reserve: v })} />
       </div>
@@ -323,7 +330,9 @@ export function ThrottleTable({ t, rows }: { t: Strings; rows: OpPoint[] }) {
           <tr>
             <th>{t.throttle}</th>
             <th>{t.rpm}</th>
-            <th>{t.thrustEach} [g]</th>
+            <th>
+              {t.thrustEach} [{q.u("gram")}]
+            </th>
             <th>{t.motorCurrent} [A]</th>
             <th>{t.inputPower} [W]</th>
             <th>g/W</th>
@@ -340,7 +349,7 @@ export function ThrottleTable({ t, rows }: { t: Strings; rows: OpPoint[] }) {
               <tr key={k}>
                 <td>{n(r.throttle * 100, 0)} %</td>
                 <td>{n(r.rpm, 0)}</td>
-                <td>{n(grams(r.thrust), 0)}</td>
+                <td>{n(q.v("gram", grams(r.thrust)), q.u("gram") === "g" ? 0 : 1)}</td>
                 <td>{n(r.iMotor)}</td>
                 <td>{n(r.pElec + r.escLoss, 0)}</td>
                 <td>{n(r.gPerW)}</td>

@@ -13,6 +13,7 @@
   --ink-2: #5a6875;      /* ikincil metin */
   --rule: #c5ced6;       /* ızgara ve çizgiler */
   --test: #d4461a;       /* uçuş testi turuncusu: yalnızca seçim ve vurgu */
+  --test-text: #b93a12;  /* aynı turuncunun metin tonu: açık zeminde 4,5:1 */
   --data: #2a5c8a;       /* grafik verisi */
 
   --font: "Atkinson Hyperlegible Next", "Segoe UI", system-ui, sans-serif;
@@ -174,10 +175,11 @@ button { font: inherit; color: inherit; }
 .seg { display: grid; grid-template-columns: 1fr 1.6fr; border: 1px solid var(--rule); border-radius: 2px; margin-bottom: 12px; }
 .seg > * { background: #fff; border: 0; padding: 5px 8px; text-align: center; cursor: pointer; font-size: var(--t-1); }
 .seg > :first-child { border-right: 1px solid var(--rule); }
-.seg [aria-checked="true"] { background: var(--ink); color: var(--sheet); }
+.seg [aria-checked="true"], .seg [aria-selected="true"] { background: var(--ink); color: var(--sheet); }
 .seg.three { grid-template-columns: 0.8fr 1fr 1.3fr; }
 .seg.three > :nth-child(2) { border-right: 1px solid var(--rule); }
 .filebtn { position: relative; }
+.filebtn:focus-within { outline: 2px solid var(--test); outline-offset: 2px; }
 
 /* Profil kütüphanesi: arama, kalınlık aralığı, kaydırılabilir liste */
 .field.range { grid-template-columns: 1fr 4.2em auto 4.2em; align-items: center; column-gap: 6px; }
@@ -192,7 +194,7 @@ button { font: inherit; color: inherit; }
 .liblist .tc { font-variant-numeric: tabular-nums; text-align: right; }
 .liblist .tt { grid-column: 1 / -1; color: var(--ink-2); font-size: var(--t-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib .note { margin-bottom: 12px; }
-.filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.filebtn input { position: absolute; inset: 0; width: 100%; font-size: 0; opacity: 0; cursor: pointer; }
 
 .readout { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 12px; }
 .readout dt { color: var(--ink-2); }
@@ -203,9 +205,9 @@ button { font: inherit; color: inherit; }
 .plain { font: inherit; background: #fff; border: 1px solid var(--rule); border-radius: 2px; padding: 4px 10px; cursor: pointer; }
 .plain:hover { border-color: var(--ink-2); }
 .note { color: var(--ink-2); font-size: var(--t-1); margin: 0; }
-.error { color: var(--test); }
+.error { color: var(--test-text); }
 
-.plots { overflow: auto; padding: 16px 20px; display: grid; align-content: start; gap: 12px; background: var(--sheet); }
+.plots { overflow: auto; padding: 16px 20px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; background: var(--sheet); }
 .plot svg { display: block; font-family: var(--font); }
 .plot .grid line { stroke: var(--rule); stroke-width: 0.6; }
 .plot .grid line.zero { stroke: var(--ink-2); stroke-width: 0.8; }
@@ -257,7 +259,7 @@ button { font: inherit; color: inherit; }
 .summary th { text-align: right; font-weight: 400; color: var(--ink-2); padding: 3px 10px; border-bottom: 1px solid var(--rule); }
 .summary td { text-align: right; padding: 3px 10px; border-bottom: 1px solid var(--film); }
 .summary td:first-child, .summary th:first-child { padding-left: 0; text-align: left; }
-.summary .warn { color: var(--test); }
+.summary .warn { color: var(--test-text); }
 
 /* Sekme panelleri: ızgara hücresini doldurur, gizli olan yer kaplamaz */
 .tab-panel { display: grid; min-height: 0; }
@@ -267,9 +269,9 @@ button { font: inherit; color: inherit; }
 .workspace:has(> .inputs.wide) { grid-template-columns: 430px 1fr; }
 .table-wrap { overflow-x: auto; margin-bottom: 8px; }
 table.sections { border-collapse: collapse; width: 100%; table-layout: fixed; font-variant-numeric: tabular-nums; }
-table.sections th { font-weight: 400; color: var(--ink-2); font-size: var(--t-1); text-align: left; padding: 0 3px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.sections th { font-weight: 400; color: var(--ink-2); font-size: var(--t-1); text-align: left; vertical-align: bottom; padding: 0 3px 4px; line-height: 1.2; }
 table.sections td { padding: 2px 3px; }
-table.sections input { width: 100%; min-width: 0; font: inherit; padding: 3px 5px; border: 1px solid var(--rule); border-radius: 2px; background: #fff; }
+table.sections input { width: 100%; min-width: 0; font: inherit; font-size: 0.93em; padding: 4px 3px; border: 1px solid var(--rule); border-radius: 2px; background: #fff; }
 table.sections input:disabled { background: var(--film); color: var(--ink-2); }
 table.sections td:last-child { width: 1.5em; }
 .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 10px; }
@@ -281,7 +283,7 @@ table.sections td:last-child { width: 1.5em; }
 .view3d svg:active { cursor: grabbing; }
 .view3d svg:focus-visible { outline: 2px solid var(--data); outline-offset: -2px; }
 .view3d figcaption { display: flex; justify-content: space-between; padding: 4px 8px; color: var(--ink-2); font-size: var(--t-1); border-top: 1px solid var(--rule); }
-.warn { color: var(--test); }
+.warn { color: var(--test-text); }
 
 .btnrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .btnrow .filebtn { display: inline-block; }
@@ -314,10 +316,26 @@ table.results th:first-child, table.results td:first-child { text-align: left; }
 .phase-head .plain { padding: 4px 8px; }
 .print-head { display: none; }
 
+/* Kaydırılabilir çizelgeler yer darken satır yüksekliğini sıfıra indirmesin */
+.plots { grid-auto-rows: max-content; }
+.grid2 > .readout { align-content: start; }
+.row3 > .field, .grid2f > .field { align-content: end; }
+.note + .field, .note + .grid2f, .note + .row3 { margin-top: 8px; }
+
+/* Geçersiz girdi: ekrandaki sonuçlar önceki girdilere ait */
+.plots.stale > :not(.error) { opacity: 0.45; }
+.table-wrap:focus-visible { outline-offset: -2px; }
+/* En küçük pencere (960 px) */
+@media (max-width: 1100px) {
+  .module-body { grid-template-columns: 124px 1fr; }
+  .workspace:has(> .inputs.wide) { grid-template-columns: 410px 1fr; }
+  .readout.big.four { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, auto); }
+}
+
 @media print {
   @page { size: A4; margin: 14mm; }
   html, body, #app, .frame, .module, .module-body, .workspace, .plots, .inputs, .tab-panel { display: block !important; height: auto !important; overflow: visible !important; background: #fff !important; }
-  .tab-panel[hidden]:not([data-seen]), .status, .settings, .tabs, .module header, .btnrow, .filebtn, .plain, .primary, .link, .phase-head button, details:not([open]) { display: none !important; }
+  .tab-panel[hidden]:not([data-seen]), .status, .settings, .tabs, .module header, .btnrow, .filebtn:not([aria-checked="true"]), .plain, .primary, .link, .phase-head button, details:not([open]) { display: none !important; }
   .print-head { display: block; border-bottom: 1px solid var(--ink); margin-bottom: 6mm; }
   .print-head h1 { font-size: 18pt; margin: 0; }
   .print-head p { margin: 1mm 0 3mm; color: var(--ink-2); }
@@ -327,9 +345,36 @@ table.results th:first-child, table.results td:first-child { text-align: left; }
   .inputs { border: 0; padding: 0; columns: 2; column-gap: 8mm; font-size: 8.5pt; }
   .inputs section { break-inside: avoid; padding: 2mm 0; }
   .inputs .field { margin-bottom: 1mm; }
-  .inputs input, .inputs select, .inputs textarea { border: 0 !important; padding: 0 !important; appearance: none; background: none !important; }
+  /* Arka plan rengi basılmaz: seçenek düğmelerinden yalnız seçili olan yazılır */
+  .view-tabs, .bl-tabs, .seg > :not([aria-checked="true"]) { display: none !important; }
+  .seg { display: block; border: 0; margin-bottom: 1mm; }
+  .seg > * { color: var(--ink) !important; background: none !important; padding: 0; border: 0 !important; }
+  :focus-visible, .filebtn:focus-within { outline: 0 !important; }
+  .plots h3, .plot-title { break-after: avoid; }
+  .readout.big.four { grid-template-columns: repeat(4, 1fr) !important; grid-template-rows: auto auto !important; }
+  .plots.stale > :not(.error) { opacity: 1; }
+  .inputs input:not([type="checkbox"]), .inputs select, .inputs textarea { border: 0 !important; padding: 0 !important; appearance: none; background: none !important; }
   .plots { padding: 4mm 0 0; }
   .plots > *, .plot, table.results tr { break-inside: avoid; }
   .plot svg, .view3d svg { max-width: 100%; height: auto; }
   .grid2 { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 4mm; }
 }
+
+/* Akış ve ısı görünümü */
+.view-tabs { grid-template-columns: repeat(3, auto); }
+.view-tabs > :nth-child(2) { border-right: 1px solid var(--rule); }
+.flow-layers { width: max-content; grid-template-columns: repeat(3, auto); margin: 0; }
+.flow-layers > * { padding: 5px 14px; }
+.flow { margin: 0; }
+.flow-box { position: relative; border: 1px solid var(--rule); background: #fff; }
+.flow-box canvas { display: block; width: 100%; height: auto; }
+.flow-box svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stream { fill: none; stroke: #fff; stroke-width: 1.3; opacity: 0.75; vector-effect: non-scaling-stroke; }
+.flow-box .body { fill: var(--sheet); stroke: var(--ink); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.flow figcaption { display: flex; flex-wrap: wrap; gap: 6px 20px; justify-content: space-between; padding-top: 6px; color: var(--ink-2); font-size: var(--t-1); }
+.colorbar { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: var(--t-1); }
+.colorbar i { width: 180px; height: 12px; border: 1px solid var(--rule); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.flow-cond { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0 12px; }
+.view-opts { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: end; }
+.view-opts .field { width: 190px; margin: 0; }
+.view-opts .check { margin: 0 0 6px; }

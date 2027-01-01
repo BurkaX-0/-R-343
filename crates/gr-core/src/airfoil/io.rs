@@ -36,8 +36,10 @@ pub fn parse_dat(text: &str) -> Result<Airfoil, GeometryError> {
         let nu = n0 as usize;
         let nl = n1 as usize;
         let rest = &pts[1..];
-        if rest.len() < nu + nl {
-            return Err(GeometryError::Parse(format!("Lednicer: expected {} points, found {}", nu + nl, rest.len())));
+        // Çok büyük sayılar usize'ı taşırabilir
+        let want = nu.saturating_add(nl);
+        if rest.len() < want {
+            return Err(GeometryError::Parse(format!("Lednicer: expected {want} points, found {}", rest.len())));
         }
         let upper = &rest[..nu];
         let lower = &rest[nu..nu + nl];

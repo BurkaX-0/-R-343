@@ -45,6 +45,8 @@ pub enum WingError {
     TooFewSections,
     NotIncreasing,
     BadChord,
+    /// İlk bölüm simetri düzleminde (y = 0) olmalı
+    RootNotAtZero,
 }
 
 /// Kanat referans büyüklükleri
@@ -71,6 +73,10 @@ impl Wing {
         }
         if sections.windows(2).any(|w| w[1].y <= w[0].y) || sections[0].y < 0.0 {
             return Err(WingError::NotIncreasing);
+        }
+        // Ağ iki yarıyı y = 0'da birleştirir: kökü kaydırılmış kanat asimetrik olurdu
+        if sections[0].y.abs() > 1e-9 * sections[sections.len() - 1].y {
+            return Err(WingError::RootNotAtZero);
         }
         if sections.iter().any(|s| !(s.chord >= 0.0) || !s.chord.is_finite()) || sections[0].chord <= 0.0 {
             return Err(WingError::BadChord);
@@ -204,6 +210,11 @@ mod tests {
 
     fn sec(y: f64, chord: f64, offset: f64) -> Section {
         Section { y, chord, offset, dihedral_deg: 0.0, twist_deg: 0.0, airfoil: None }
+    }
+
+    #[test]
+    fn root_must_be_at_symmetry_plane() {
+        assert_eq!(Wing::new("t", vec![sec(0.1, 1.0, 0.0), sec(2.0, 0.5, 0.0)]).unwrap_err(), WingError::RootNotAtZero);
     }
 
     #[test]

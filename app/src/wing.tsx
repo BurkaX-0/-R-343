@@ -1,14 +1,20 @@
 // Kanat çalışma alanı: bölüm tablosu, planform ve 3D görünüm, VLM sonuçları.
-import { useEffect, useRef, useState } from "preact/hooks";
-import { useField } from "./project";
+import { useEffect, useState } from "preact/hooks";
+import { useDocVersion, useField } from "./project";
+import { Num, NumV, parseNum, Quantity, useQ } from "./unitsys";
+import { badInput, useSolve } from "./useSolve";
 import { saveText } from "./files";
-import { call } from "./api";
 import { Plot, Series } from "./plot";
 import { View3D } from "./view3d";
 import { Strings } from "./i18n";
 
 export const num = (v: number, d: number) => v.toFixed(d).replace("-", "\u2212");
-export const parseNum = (s: string) => Number(String(s).trim().replace(",", "."));
+/** α aralığı; boş, ters ya da aşırı uzun aralık sessizce kırpılmaz */
+export function alphaList(from: number, to: number, step: number, limit: number): number[] {
+  const n = Math.floor((to - from) / step + 1e-9) + 1;
+  if (!(step > 0) || !(n >= 1) || n > limit) throw badInput("angleRange");
+  return Array.from({ length: n }, (_, i) => Math.round((from + i * step) * 1000) / 1000);
+}
 
 export interface Row {
   y: string;
@@ -67,7 +73,7 @@ export const airfoilSpec = (s: string) => {
   return /^\d{4,5}$/.test(v) ? `naca:${v}` : `lib:${v}`;
 };
 
-export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; setRows: (v: Row[] | ((r: Row[]) => Row[])) => void }) {
+export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active: boolean; rows: Row[]; setRows: (v: Row[] | ((r: Row[]) => Row[])) => void }) {
   const [nc, setNc] = useField("wing.nc", 16);
   const [nHalf, setNHalf] = useField("wing.nHalf", 20);
   const [aFrom, setAFrom] = useField("wing.aFrom", -4);
@@ -86,11 +92,14 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
   const [xRefText, setXRefText] = useField("wing.xRefText", "");
   const [showWizard, setShowWizard] = useState(false);
   const [wiz, setWiz] = useField("wing.wiz", { span: "2", root: "0.30", taper: "0.6", sweep: "0", dihedral: "3", twist: "-2", rootFoil: "2412", tipFoil: "2412" });
-  const [res, setRes] = useState<WingResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const req = useRef(0);
+  const [formError, setFormError] = useState<"wizardInvalid" | "wingFileInvalid" | null>(null);
+  const ver = useDocVersion();
+  useEffect(() => setFormError(null), [ver]);
+  const q = useQ();
+  const L = (v: number) => q.v("len", v);
+  const m = q.u("len");
 
+  const cellName = { y: "y", chord: t.chord, offset: t.offsetLe, dihedral: t.dihedral, twist: t.twist };
   const setCell = (i: number, k: keyof Row, v: string) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   const addRow = () =>
     setRows((rs) => {
@@ -101,9 +110,10 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
     });
   const removeRow = (i: number) => setRows((rs) => (rs.length > 2 ? rs.filter((_, j) => j !== i) : rs));
 
-  useEffect(() => {
-    const id = ++req.current;
-    const timer = setTimeout(() => {
+  const { res, error, stale, busy } = useSolve<WingResult>(
+    t,
+    "wing_solve",
+    () => {
       const sections = rows.map((r) => ({
         y: parseNum(r.y),
         chord: parseNum(r.chord),
@@ -112,34 +122,32 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
         twist: parseNum(r.twist),
         airfoil: airfoilSpec(r.airfoil),
       }));
-      if (sections.some((s) => [s.y, s.chord, s.offset, s.dihedral, s.twist].some((v) => !Number.isFinite(v)))) {
-        setError(t.wingInvalidNumber);
-        return;
-      }
-      const alphas: number[] = [];
-      for (let a = aFrom; a <= aTo + 1e-9 && alphas.length < 60 && aStep > 0; a += aStep) alphas.push(Math.round(a * 1000) / 1000);
-      setBusy(true);
-      const mass = massText.trim() === "" ? undefined : parseNum(massText);
-      const xRef = xRefText.trim() === "" ? undefined : parseNum(xRefText);
-      call<WingResult>("wing_solve", {
-        sections, nc, nHalf, alphas, spanAlpha, method, speed, altitude, ncrit, xfoilMode, beta,
+      if (sections.some((s) => [s.y, s.chord, s.offset, s.dihedral, s.twist].some((v) => !Number.isFinite(v)))) throw badInput("wingInvalidNumber");
+      const opt = (s: string) => {
+        if (s.trim() === "") return undefined;
+        const v = parseNum(s);
+        if (!Number.isFinite(v)) throw badInput("invalidNumbers");
+        return v;
+      };
+      const mass = opt(massText);
+      return {
+        sections, nc, nHalf, spanAlpha, method, speed, altitude, ncrit, xfoilMode, beta,
+        alphas: alphaList(aFrom, aTo, aStep, 60),
         groundHeight: groundOn ? groundH : undefined,
-        mass: mass != null && Number.isFinite(mass) && mass > 0 ? mass : undefined,
-        xRef: xRef != null && Number.isFinite(xRef) ? xRef : undefined,
-      })
-        .then((r) => id === req.current && (setRes(r), setError(null)))
-        .catch((e) => id === req.current && setError(String(e.message ?? e)))
-        .finally(() => id === req.current && setBusy(false));
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [rows, nc, nHalf, aFrom, aTo, aStep, spanAlpha, method, speed, altitude, ncrit, xfoilMode, beta, groundOn, groundH, massText, xRefText]);
+        mass: mass != null && mass > 0 ? mass : undefined,
+        xRef: opt(xRefText),
+      };
+    },
+    [rows, nc, nHalf, aFrom, aTo, aStep, spanAlpha, method, speed, altitude, ncrit, xfoilMode, beta, groundOn, groundH, massText, xRefText],
+    active,
+  );
 
   // ---- planform sihirbazı: çeyrek veter ok açısından hücum kenarı kaçıklığı ----
   const applyWizard = () => {
     const b = parseNum(wiz.span), cr = parseNum(wiz.root), lam = parseNum(wiz.taper), sw = parseNum(wiz.sweep);
     const dih = parseNum(wiz.dihedral), tw = parseNum(wiz.twist);
     if (![b, cr, lam, sw, dih, tw].every(Number.isFinite) || b <= 0 || cr <= 0 || lam < 0 || lam > 3) {
-      setError(t.wizardInvalid);
+      setFormError("wizardInvalid");
       return;
     }
     const semi = b / 2, ct = cr * lam;
@@ -156,11 +164,11 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
   const download = (text: string, name: string, type = "text/plain") => void saveText(text, name, type);
   const exportCsv = () => {
     if (!res) return;
-    const head = ["alpha", "CL", "CDi", "CDv", "CD", "Cm", "e", "CY", "Cl_roll", "Cn", "x_cp", "V_level", "converged", "stalled_stations"];
+    const head = ["alpha", "CL", "CDi", "CDv", "CD", "Cm", "e", "CY", "Cl_roll", "Cn", "x_cp_m", "V_level_m/s", "converged", "stalled_stations"];
     const lines = [head.join(",")];
     for (const p of res.points)
       lines.push([p.alpha, p.cl, p.cdi, p.cdv ?? "", p.cd ?? "", p.cm, p.e ?? "", p.cy ?? "", p.cRoll ?? "", p.cn ?? "", p.xcp ?? "", p.speed ?? "", p.converged, p.stalled ?? ""].join(","));
-    lines.push("", `span_alpha,${res.span.alpha}`, "y,cl,cl_c_over_mac,alpha_i_deg,cd,cl_max,stalled,bending_coef");
+    lines.push("", `span_alpha,${res.span.alpha}`, "y_m,cl,cl_c_over_mac,alpha_i_deg,cd,cl_max,stalled,bending_coef");
     res.span.y.forEach((y, k) =>
       lines.push([y, res.span.cl[k], res.span.clc[k], res.span.ai[k], res.span.cd?.[k] ?? "", res.span.clMax?.[k] ?? "", res.span.stalled?.[k] ?? "", res.span.bending?.[k] ?? ""].join(",")),
     );
@@ -173,12 +181,13 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
       "application/json",
     );
   const loadWing = async (e: Event) => {
-    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
     if (!f) return;
     try {
       const d = JSON.parse(await f.text());
       if (d.format !== "GR-343 wing" || !Array.isArray(d.rows) || d.rows.length < 2) throw new Error();
-      setRows(d.rows.map((r: Row) => ({ y: String(r.y), chord: String(r.chord), offset: String(r.offset), dihedral: String(r.dihedral), twist: String(r.twist), airfoil: String(r.airfoil ?? "") })));
+      setRows(d.rows);
       if (d.nc) setNc(d.nc);
       if (d.nHalf) setNHalf(d.nHalf);
       if (d.method) setMethod(d.method);
@@ -192,10 +201,11 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
       setMassText(d.mass ?? "");
       setXRefText(d.xRef ?? "");
       if (d.alpha) (setAFrom(d.alpha.from), setATo(d.alpha.to), setAStep(d.alpha.step), setSpanAlpha(d.alpha.span));
-      setError(null);
+      setFormError(null);
     } catch {
-      setError(t.wingFileInvalid);
+      setFormError("wingFileInvalid");
     }
+    input.value = "";
   };
 
   // ---- planform (üstten): hücum ve firar kenarı, iki yarı ----
@@ -205,17 +215,17 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
     const half = (sg: number) => {
       const xs = [...secs.map((s) => s.o), ...secs.slice().reverse().map((s) => s.o + s.c), secs[0].o];
       const ys = [...secs.map((s) => sg * s.y), ...secs.slice().reverse().map((s) => sg * s.y), 0];
-      return { x: ys, y: xs.map((x) => -x), color: "var(--ink)", width: 1.3 } as Series;
+      return { x: ys.map(L), y: xs.map((x) => -L(x)), color: "var(--ink)", width: 1.3 } as Series;
     };
     planform.push(half(1), half(-1));
     for (const s of secs) {
-      planform.push({ x: [s.y, s.y], y: [-s.o, -(s.o + s.c)], color: "var(--ink-2)", width: 0.8, dash: "3 3" });
-      planform.push({ x: [-s.y, -s.y], y: [-s.o, -(s.o + s.c)], color: "var(--ink-2)", width: 0.8, dash: "3 3" });
+      planform.push({ x: [L(s.y), L(s.y)], y: [-L(s.o), -L(s.o + s.c)], color: "var(--ink-2)", width: 0.8, dash: "3 3" });
+      planform.push({ x: [-L(s.y), -L(s.y)], y: [-L(s.o), -L(s.o + s.c)], color: "var(--ink-2)", width: 0.8, dash: "3 3" });
     }
     if (res) {
       const r = res.reference;
-      planform.push({ x: [r.macY, r.macY], y: [-r.macXle, -(r.macXle + r.mac)], color: "var(--test)", width: 2, label: "MAC" });
-      planform.push({ x: [0], y: [-res.xRef], color: "var(--test)", markers: true, noLine: true, label: t.momentRef });
+      planform.push({ x: [L(r.macY), L(r.macY)], y: [-L(r.macXle), -L(r.macXle + r.mac)], color: "var(--test)", width: 2, label: "MAC" });
+      planform.push({ x: [0], y: [-L(res.xRef)], color: "var(--test)", markers: true, noLine: true, label: t.momentRef });
     }
   }
 
@@ -226,19 +236,19 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
   if (res) {
     const r = res.reference;
     const cur = res.points.find((p) => Math.abs(p.alpha - res.span.alpha) < 1e-9);
-    spanSeries.push({ x: res.span.y, y: res.span.cl, color: col, width: 1.6, label: t.localCl });
-    spanSeries.push({ x: res.span.y, y: res.span.clc, color: "var(--ink)", width: 1.2, dash: "5 3", label: "cl·c / MAC" });
+    spanSeries.push({ x: res.span.y.map(L), y: res.span.cl, color: col, width: 1.6, label: t.localCl });
+    spanSeries.push({ x: res.span.y.map(L), y: res.span.clc, color: "var(--ink)", width: 1.2, dash: "5 3", label: "cl·c / MAC" });
     if (res.span.clMax) {
-      spanSeries.push({ x: res.span.y, y: res.span.clMax, color: "var(--test)", width: 1.2, dash: "6 3", label: t.localClMax });
+      spanSeries.push({ x: res.span.y.map(L), y: res.span.clMax, color: "var(--test)", width: 1.2, dash: "6 3", label: t.localClMax });
       const st = res.span.stalled ?? [];
       const sy = res.span.y.filter((_, k) => st[k]);
-      if (sy.length) spanSeries.push({ x: sy, y: res.span.cl.filter((_, k) => st[k]), color: "var(--test)", markers: true, noLine: true, label: t.stalledStations });
+      if (sy.length) spanSeries.push({ x: sy.map(L), y: res.span.cl.filter((_, k) => st[k]), color: "var(--test)", markers: true, noLine: true, label: t.stalledStations });
     }
     if (cur) {
       // Aynı CL'deki eliptik dağılım: cl·c/MAC = 4·S·CL/(π·b·MAC)·√(1−(2y/b)²)
       const ys = Array.from({ length: 81 }, (_, k) => -r.span / 2 + (r.span * k) / 80);
       const k0 = (4 * r.area * cur.cl) / (Math.PI * r.span * r.mac);
-      spanSeries.push({ x: ys, y: ys.map((y) => k0 * Math.sqrt(Math.max(0, 1 - (2 * y / r.span) ** 2))), color: "var(--ink-2)", width: 1, dash: "1 3", label: t.ellipticRef });
+      spanSeries.push({ x: ys.map(L), y: ys.map((y) => k0 * Math.sqrt(Math.max(0, 1 - (2 * y / r.span) ** 2))), color: "var(--ink-2)", width: 1, dash: "1 3", label: t.ellipticRef });
     }
   }
   const cur = res?.points.find((p) => Math.abs(p.alpha - (res?.span.alpha ?? NaN)) < 1e-9);
@@ -261,19 +271,19 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
           <div class="table-wrap">
             <table class="sections">
               <colgroup>
-                <col style={{ width: "13%" }} />
                 <col style={{ width: "14%" }} />
                 <col style={{ width: "15%" }} />
-                <col style={{ width: "14%" }} />
-                <col style={{ width: "14%" }} />
-                <col style={{ width: "24%" }} />
+                <col style={{ width: "15%" }} />
+                <col style={{ width: "12%" }} />
+                <col style={{ width: "13%" }} />
+                <col style={{ width: "25%" }} />
                 <col style={{ width: "6%" }} />
               </colgroup>
               <thead>
                 <tr>
-                  <th>y [m]</th>
-                  <th>{t.chord} [m]</th>
-                  <th>{t.offsetLe} [m]</th>
+                  <th>y [{m}]</th>
+                  <th>{t.chord} [{m}]</th>
+                  <th title={t.tipLeOffset}>{t.offsetLe} [{m}]</th>
                   <th title={t.dihedral}>{t.dihedralShort} [°]</th>
                   <th title={t.twist}>{t.twistShort} [°]</th>
                   <th>{t.airfoil}</th>
@@ -285,13 +295,11 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
                   <tr key={i}>
                     {(["y", "chord", "offset", "dihedral", "twist", "airfoil"] as (keyof Row)[]).map((k) => (
                       <td key={k}>
-                        <input
-                          aria-label={`${k} ${i + 1}`}
-                          inputMode={k === "airfoil" ? "text" : "decimal"}
-                          value={r[k]}
-                          disabled={k === "y" && i === 0}
-                          onInput={(e) => setCell(i, k, e.currentTarget.value)}
-                        />
+                        {k === "airfoil" ? (
+                          <input aria-label={`${t.airfoil} ${i + 1}`} value={r[k]} onInput={(e) => setCell(i, k, e.currentTarget.value)} />
+                        ) : (
+                          <Num bare ariaLabel={`${cellName[k]} ${i + 1}`} q={k === "dihedral" || k === "twist" ? undefined : "len"} value={r[k]} disabled={k === "y" && i === 0} set={(v) => setCell(i, k, v)} />
+                        )}
                       </td>
                     ))}
                     <td>
@@ -324,28 +332,31 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
               <div class="grid2f">
                 {(
                   [
-                    ["span", `${t.span} [m]`],
-                    ["root", `${t.rootChord} [m]`],
+                    ["span", t.span, "len"],
+                    ["root", t.rootChord, "len"],
                     ["taper", t.taperRatio],
                     ["sweep", `${t.sweepC4} [°]`],
                     ["dihedral", `${t.dihedral} [°]`],
                     ["twist", `${t.tipTwist} [°]`],
-                    ["rootFoil", t.rootAirfoil],
-                    ["tipFoil", t.tipAirfoil],
-                  ] as [keyof typeof wiz, string][]
-                ).map(([k, label]) => (
+                  ] as [keyof typeof wiz, string, Quantity | undefined][]
+                ).map(([k, label, qty]) => (
+                  <Num key={k} label={label} q={qty} value={wiz[k]} set={(v) => setWiz({ ...wiz, [k]: v })} />
+                ))}
+                {(["rootFoil", "tipFoil"] as const).map((k) => (
                   <label class="field" key={k}>
-                    <span>{label}</span>
-                    <input value={wiz[k]} inputMode={k.endsWith("Foil") ? "text" : "decimal"} onInput={(e) => setWiz({ ...wiz, [k]: e.currentTarget.value })} />
+                    <span>{k === "rootFoil" ? t.rootAirfoil : t.tipAirfoil}</span>
+                    <input value={wiz[k]} onInput={(e) => setWiz({ ...wiz, [k]: e.currentTarget.value })} />
                   </label>
                 ))}
               </div>
               <button class="primary" onClick={applyWizard}>
                 {t.applyWizard}
               </button>
+              {formError === "wizardInvalid" && <p class="error">{t.wizardInvalid}</p>}
               <p class="note">{t.wizardNote}</p>
             </div>
           )}
+          {formError === "wingFileInvalid" && <p class="error">{t.wingFileInvalid}</p>}
           <p class="note">{t.wingAirfoilHint}</p>
         </section>
 
@@ -362,18 +373,9 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
           {method !== "vlm" && (
             <>
               <div class="grid2f">
-                <label class="field">
-                  <span>{t.speed} [m/s]</span>
-                  <input type="number" min={1} step={1} value={speed} onInput={(e) => setSpeed(Number(e.currentTarget.value) || 20)} />
-                </label>
-                <label class="field">
-                  <span>{t.altitude} [m]</span>
-                  <input type="number" step={100} value={altitude} onInput={(e) => setAltitude(Number(e.currentTarget.value) || 0)} />
-                </label>
-                <label class="field">
-                  <span>Ncrit</span>
-                  <input type="number" step={0.5} min={0.5} max={20} value={ncrit} onInput={(e) => setNcrit(Number(e.currentTarget.value) || 9)} />
-                </label>
+                <NumV label={t.speed} q="speed" min={1} max={300} step={1} value={speed} set={setSpeed} />
+                <NumV label={t.altitude} q="alt" step={100} value={altitude} set={setAltitude} />
+                <NumV label="Ncrit" step={0.5} min={0.5} max={20} value={ncrit} set={setNcrit} />
                 <label class="field">
                   <span>{t.frictionModel}</span>
                   <select value={xfoilMode ? "x" : "c"} onChange={(e) => setXfoilMode(e.currentTarget.value === "x")}>
@@ -386,52 +388,22 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
             </>
           )}
           <div class="grid2f">
-            <label class="field">
-              <span>{t.chordPanels}</span>
-              <input type="number" min={2} max={40} value={nc} onInput={(e) => setNc(Math.round(Number(e.currentTarget.value)) || 16)} />
-            </label>
-            <label class="field">
-              <span>{t.spanPanels}</span>
-              <input type="number" min={2} max={60} value={nHalf} onInput={(e) => setNHalf(Math.round(Number(e.currentTarget.value)) || 20)} />
-            </label>
+            <NumV label={t.chordPanels} integer step={1} min={2} max={40} value={nc} set={setNc} />
+            <NumV label={t.spanPanels} integer step={1} min={2} max={60} value={nHalf} set={setNHalf} />
           </div>
           <div class="row3">
-            <label class="field">
-              <span>α {t.from}</span>
-              <input type="number" value={aFrom} onInput={(e) => setAFrom(Number(e.currentTarget.value))} />
-            </label>
-            <label class="field">
-              <span>α {t.to}</span>
-              <input type="number" value={aTo} onInput={(e) => setATo(Number(e.currentTarget.value))} />
-            </label>
-            <label class="field">
-              <span>{t.step}</span>
-              <input type="number" min={0.25} step={0.25} value={aStep} onInput={(e) => setAStep(Number(e.currentTarget.value))} />
-            </label>
+            <NumV label={`α ${t.from}`} step={1} min={-90} max={90} value={aFrom} set={setAFrom} />
+            <NumV label={`α ${t.to}`} step={1} min={-90} max={90} value={aTo} set={setATo} />
+            <NumV label={t.step} step={0.25} min={0.1} max={30} value={aStep} set={setAStep} />
           </div>
-          <label class="field">
-            <span>{t.spanAlpha}</span>
-            <input type="number" step={0.5} value={spanAlpha} onInput={(e) => setSpanAlpha(Number(e.currentTarget.value))} />
-          </label>
+          <NumV label={t.spanAlpha} step={0.5} min={-90} max={90} value={spanAlpha} set={setSpanAlpha} />
           {method === "vlm" && <p class="note">{t.vlmNote}</p>}
           <div class="grid2f">
-            <label class="field">
-              <span>{t.sideslip} β [°]</span>
-              <input type="number" step={1} min={-30} max={30} value={beta} onInput={(e) => setBeta(Number(e.currentTarget.value) || 0)} />
-            </label>
-            <label class="field">
-              <span>{t.massKg}</span>
-              <input inputMode="decimal" placeholder={t.optional} value={massText} onInput={(e) => setMassText(e.currentTarget.value)} />
-            </label>
-            <label class="field">
-              <span>{t.cgX}</span>
-              <input inputMode="decimal" placeholder={res ? num(res.xRef, 4) : t.auto} value={xRefText} onInput={(e) => setXRefText(e.currentTarget.value)} />
-            </label>
+            <NumV label={`${t.sideslip} β [°]`} step={1} min={-30} max={30} value={beta} set={setBeta} />
+            <Num label={t.mass} q="mass" optional placeholder={t.optional} value={massText} set={setMassText} />
+            <Num label={t.cgX} q="len" optional placeholder={res && !xRefText ? num(L(res.xRef), m === "m" ? 4 : 2) : t.auto} value={xRefText} set={setXRefText} />
             {method === "vlm" && (
-              <label class="field">
-                <span>{t.altitude} [m]</span>
-                <input type="number" step={100} value={altitude} onInput={(e) => setAltitude(Number(e.currentTarget.value) || 0)} />
-              </label>
+              <NumV label={t.altitude} q="alt" step={100} value={altitude} set={setAltitude} />
             )}
           </div>
           <label class="check">
@@ -439,10 +411,7 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
             {t.groundEffect}
           </label>
           {groundOn && (
-            <label class="field">
-              <span>{t.groundHeight} [m]</span>
-              <input type="number" step={0.05} min={0.01} value={groundH} onInput={(e) => setGroundH(Number(e.currentTarget.value) || 0.3)} />
-            </label>
+            <NumV label={t.groundHeight} q="len" step={0.05} min={0.01} max={1000} value={groundH} set={setGroundH} />
           )}
           {res?.warnings.includes("llt_ignores_beta_ground") && <p class="error">{t.lltIgnoresBeta}</p>}
         </section>
@@ -452,13 +421,13 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
             <h3>{t.wingReference}</h3>
             <dl class="readout">
               <dt>{t.area}</dt>
-              <dd>{num(res.reference.area, 4)} m²</dd>
+              <dd>{q.f("area", res.reference.area, q.u("area") === "m²" ? 4 : 2)}</dd>
               <dt>{t.span}</dt>
-              <dd>{num(res.reference.span, 3)} m</dd>
+              <dd>{q.f("len", res.reference.span, m === "m" ? 3 : 1)}</dd>
               <dt>{t.aspectRatio}</dt>
               <dd>{num(res.reference.aspectRatio, 2)}</dd>
               <dt>MAC</dt>
-              <dd>{num(res.reference.mac, 4)} m</dd>
+              <dd>{q.f("len", res.reference.mac, m === "m" ? 4 : 2)}</dd>
               <dt>{t.sweepC4}</dt>
               <dd>{num(res.reference.sweepC4, 2)}°</dd>
               <dt>{t.panelCount}</dt>
@@ -468,10 +437,14 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
         )}
       </aside>
 
-      <div class="plots">
-        {error && <p class="error">{error}</p>}
+      <div class={stale ? "plots stale" : "plots"}>
+        {error && (
+          <p class="error" role="alert">
+            {error} {stale && t.staleResults}
+          </p>
+        )}
         {busy && <p class="note">{method === "vlm" ? t.computing : t.computingPolars}</p>}
-        <Plot title={t.planform} height={240} equalAspect xLabel="y [m]" yLabel="−x [m]" series={planform} />
+        <Plot title={t.planform} height={240} equalAspect xLabel={`y [${m}]`} yLabel={`−x [${m}]`} series={planform} />
         {res && (
           <>
             <View3D pts={res.mesh.pts} nc={res.mesh.nc} ns={res.mesh.ns} values={res.dcp} height={300} label={`${t.view3d}: ΔCp, α = ${num(res.span.alpha, 1)}°`} resetLabel={t.resetView} />
@@ -508,8 +481,8 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
             {groundOn && method !== "llt" && <p class="note">{t.effectiveENote}</p>}
             {cur && (
               <p class="note">
-                {cur.xcp != null && <>{t.centerOfPressure} x = {num(cur.xcp, 4)} m</>}
-                {cur.speed != null && <>{" · "}{t.levelSpeed} {num(cur.speed, 1)} m/s</>}
+                {cur.xcp != null && <>{t.centerOfPressure} x = {q.f("len", cur.xcp, m === "m" ? 4 : 2)}</>}
+                {cur.speed != null && <>{" · "}{t.levelSpeed} {q.f("speed", cur.speed, 1)}</>}
                 {beta !== 0 && cur.cy != null && (
                   <>
                     {" · "}CY {num(cur.cy, 5)}, Cl {num(cur.cRoll ?? 0, 5)}, Cn {num(cur.cn ?? 0, 5)}
@@ -519,7 +492,7 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
             )}
             <div class="btnrow">
               <button class="plain" onClick={exportCsv}>
-                {t.exportCsv}
+                {t.exportTable}
               </button>
             </div>
             {res.points.some((p) => !p.converged) && <p class="error">{t.wingNotConverged(res.points.filter((p) => !p.converged).map((p) => p.alpha).join(", "))}</p>}
@@ -534,21 +507,21 @@ export function WingWorkspace({ t, rows, setRows }: { t: Strings; rows: Row[]; s
                 {res.mach > 0.1 && `, M = ${num(res.mach, 2)}`}
               </p>
             )}
-            <Plot title={`${t.spanLoad}, α = ${num(res.span.alpha, 1)}°`} height={260} xLabel="y [m]" yLabel="cl" series={spanSeries} />
+            <Plot title={`${t.spanLoad}, α = ${num(res.span.alpha, 1)}°`} height={260} xLabel={`y [${m}]`} yLabel="cl" series={spanSeries} />
             {res.span.bending && (
               <Plot
                 title={`${t.bendingMoment}, α = ${num(res.span.alpha, 1)}°`}
                 height={200}
-                xLabel="y [m]"
+                xLabel={`y [${m}]`}
                 yLabel="M / (q·S·b)"
-                series={[{ x: res.span.y, y: res.span.bending, color: col, width: 1.5 }]}
+                series={[{ x: res.span.y.map(L), y: res.span.bending, color: col, width: 1.5 }]}
               />
             )}
             {res.span.re && res.span.re.length === res.span.y.length && (
-              <Plot title={t.localRe} height={200} xLabel="y [m]" yLabel="Re" series={[{ x: res.span.y, y: res.span.re, color: col, width: 1.5 }]} />
+              <Plot title={t.localRe} height={200} xLabel={`y [${m}]`} yLabel="Re" series={[{ x: res.span.y.map(L), y: res.span.re, color: col, width: 1.5 }]} />
             )}
             {pts.some((p) => p.speed != null) && (
-              <Plot title={t.levelSpeedPlot} height={220} xLabel="α [°]" yLabel="V [m/s]" series={[{ x: pts.filter((p) => p.speed != null).map((p) => p.alpha), y: pts.filter((p) => p.speed != null).map((p) => p.speed as number), color: col, markers: true }]} />
+              <Plot title={t.levelSpeedPlot} height={220} xLabel="α [°]" yLabel={`V [${q.u("speed")}]`} series={[{ x: pts.filter((p) => p.speed != null).map((p) => p.alpha), y: pts.filter((p) => p.speed != null).map((p) => q.v("speed", p.speed as number)), color: col, markers: true }]} />
             )}
             <div class="grid2">
               <Plot title="CL – α" height={240} xLabel="α [°]" yLabel="CL" series={[{ x: pts.map((p) => p.alpha), y: pts.map((p) => p.cl), color: col, markers: true }]} />

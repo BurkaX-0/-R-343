@@ -119,7 +119,7 @@ pub fn point(ac: &Aircraft, pw: &Power, v: f64, air: &Air) -> SpeedPoint {
     let (cl, drag) = ac.level(v, air.rho);
     let t_max = pw.thrust(v, air, soc);
     let n = pw.drive.count as f64;
-    let cruise = pw.drive.with_heat(v, pw.ambient_c, air, |t| pw.drive.at_thrust(v, drag / n, air, &pw.battery, soc, t, pw.avionics_w));
+    let cruise = pw.drive.at_thrust(v, drag / n, pw.ambient_c, air, &pw.battery, soc, pw.avionics_w);
     let power = cruise.map_or(f64::NAN, |c| c.0.p_batt * n + pw.avionics_w);
     let time = if cruise.is_some() { pw.battery.endurance(power, 1.0, pw.reserve).0 } else { f64::NAN };
     SpeedPoint { v, cl, drag, t_max, climb: climb_rate(ac, t_max, v, air.rho), cruise, power, time_s: time, range_m: time * v }
@@ -144,23 +144,24 @@ pub fn climb_rate(ac: &Aircraft, thrust: f64, v: f64, rho: f64) -> f64 {
 
 pub fn sweep(ac: &Aircraft, pw: &Power, air: &Air, n: usize) -> (Vec<SpeedPoint>, Summary) {
     let vs = ac.v_stall(air.rho);
-    // Üst sınır: itkinin sürüklemenin altına indiği hızı kaba ara
-    let mut top = vs * 1.2;
-    while top < vs * 12.0 && pw.thrust(top, air, 0.6) > ac.level(top, air.rho).1 {
-        top *= 1.12;
-    }
-    let top = (top * 1.05).max(vs * 1.5);
-    let pts: Vec<SpeedPoint> = (0..n).map(|k| point(ac, pw, vs + (top - vs) * k as f64 / (n - 1) as f64, air)).collect();
     let soc = 0.5 * (1.0 + pw.reserve);
     let ex = |v: f64| pw.thrust(v, air, soc) - ac.level(v, air.rho).1;
-    let cross = |a: f64, b: f64| {
-        let (mut a, mut b, fa) = (a, b, ex(a));
-        for _ in 0..30 {
-            let c = 0.5 * (a + b);
-            if ex(c) * fa > 0.0 { a = c } else { b = c }
+    // Üst sınır: itkinin sürüklemenin altına indiği hızı kaba ara. Güç eğrisinin
+    // arka yüzünde (V_stall yakını) itki yetmese de daha hızlıda yetebilir.
+    let (mut top, mut v, mut seen) = (vs * 1.7, vs, false);
+    while v < vs * 25.0 {
+        let up = ex(v) >= 0.0;
+        if up {
+            top = v * 1.12 * 1.05;
+        } else if seen || v > vs * 6.0 {
+            break;
         }
-        0.5 * (a + b)
-    };
+        seen |= up;
+        v *= 1.12;
+    }
+    let top = top.max(vs * 1.7);
+    let pts: Vec<SpeedPoint> = (0..n).map(|k| point(ac, pw, vs + (top - vs) * k as f64 / (n - 1) as f64, air)).collect();
+    let cross = |a: f64, b: f64| super::root(&ex, a, b, 1e-4 * vs);
     let fly: Vec<bool> = pts.iter().map(|p| p.t_max >= p.drag).collect();
     let last = fly.iter().rposition(|f| *f);
     let first = fly.iter().position(|f| *f);
@@ -232,22 +233,18 @@ pub fn ceiling(ac: &Aircraft, pw: &Power, atm: impl Fn(f64) -> Option<Air>, rc: 
         let air = atm(h)?;
         let vs = ac.v_stall(air.rho);
         Some((0..12).map(|k| {
-            let v = vs * (1.05 + 0.15 * k as f64);
+            let v = vs * 1.05 * 1.15f64.powi(k);
             climb_rate(ac, pw.thrust(v, &air, 0.6), v, air.rho)
         }).fold(f64::NEG_INFINITY, f64::max))
     };
     if best(0.0)? < rc {
         return None;
     }
-    let (mut a, mut b) = (0.0, 11000.0);
+    let b = 11000.0;
     if best(b)? > rc {
         return Some(b);
     }
-    for _ in 0..12 {
-        let c = 0.5 * (a + b);
-        if best(c)? > rc { a = c } else { b = c }
-    }
-    Some(0.5 * (a + b))
+    Some(super::root(|h| best(h).map_or(-1.0, |c| c - rc), 0.0, b, 3.0))
 }
 
 /// Koordineli dönüş: (yarıçap [m], dönüş hızı [°/s], gereken yük katsayısı) — verilen yatış
@@ -305,5 +302,17 @@ mod tests {
         for cl in [0.0, 0.33, 0.8, 1.1, 1.4] {
             assert!((p.cd(cl) - 0.02 - 0.05 * cl * cl).abs() < 2e-4, "{cl}");
         }
+    }
+
+    /// Sabit ivmede s = (V_lof − V_rüzgâr)²/2a ve t = (V_lof − V_rüzgâr)/a
+    #[test]
+    fn headwind_uses_ground_speed() {
+        let ac = Aircraft { mass: 2.0, area: 0.4, polar: DragPolar::Parabolic { cd0: 0.0, k: 0.0 }, cl_max: 1.3, cda_extra: 0.0 };
+        for h in [0.0, 3.0, 6.0] {
+            let t = takeoff(&ac, |_| 8.0, 1.225, 0.0, 0.0, h).unwrap();
+            let dv = t.v_lof - h;
+            assert!((t.distance - dv * dv / 8.0).abs() < 1e-9 && (t.time - dv / 4.0).abs() < 1e-9);
+        }
+        assert_eq!(takeoff(&ac, |_| 8.0, 1.225, 0.0, 0.0, 30.0).unwrap().distance, 0.0);
     }
 }

@@ -1,9 +1,14 @@
 // Ertelenmiş hesap çağrısı: yalnız sekme görünürken, son istek geçerli.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { call } from "./api";
+import { apiError } from "./errors";
+import { Strings } from "./i18n";
 
-export function useSolve<T>(cmd: string, build: () => Record<string, unknown> | Promise<Record<string, unknown>>, deps: unknown[], active = true, invalid = "") {
-  const [res, setRes] = useState<T | null>(null);
+/** Girdi sayı değilse atılır; ileti dil değişince de doğru kalsın diye anahtar taşır */
+export const badInput = (key: keyof Strings = "invalidNumbers") => new Error(`@${key}`);
+
+export function useSolve<T>(t: Strings, cmd: string, build: () => Record<string, unknown> | Promise<Record<string, unknown>>, deps: unknown[], active = true) {
+  const [out, setOut] = useState<{ res: T; args: Record<string, unknown> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const req = useRef(0);
@@ -16,22 +21,31 @@ export function useSolve<T>(cmd: string, build: () => Record<string, unknown> | 
         setBusy(true);
         const a = await build();
         const key = JSON.stringify(a);
-        if (key === last.current || id !== req.current) return;
+        if (id !== req.current) return;
+        if (key === last.current) {
+          setError(null);
+          return;
+        }
         const r = await call<T>(cmd, a);
         if (id !== req.current) return;
         last.current = key;
-        setRes(r);
+        setOut({ res: r, args: a });
         setError(null);
       } catch (e) {
-        if (id !== req.current) return;
-        last.current = "";
-        const m = e instanceof Error ? e.message : String(e);
-        setError(m === "number" ? invalid : m);
+        if (id === req.current) setError(e instanceof Error ? e.message : String(e));
       } finally {
         if (id === req.current) setBusy(false);
       }
     }, 350);
     return () => clearTimeout(timer);
   }, [...deps, active]);
-  return { res, error, busy };
+  return {
+    res: out?.res ?? null,
+    /** Sonucun ait olduğu girdiler: ekrandaki alanlar o sırada değişmiş olabilir */
+    args: out?.args ?? null,
+    error: error == null ? null : apiError(t, error),
+    /** Hata varken ekrandaki sonuç önceki girdilere aittir */
+    stale: error != null && out != null,
+    busy,
+  };
 }

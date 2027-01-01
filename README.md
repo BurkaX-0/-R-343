@@ -10,6 +10,7 @@ Sürüm 0.9.0 (beta). Yol haritası: [ROADMAP.md](ROADMAP.md)
 
 ## Neler yapar
 - **Profil:** NACA üretici, 2174 profillik kütüphane, viskoz çözücü (panel + sınır tabakası + eᴺ), polar, flap ve kalınlık düzenleme, DAT/DXF/XYZ dışa aktarma
+- **Akış ve ısı görünümü:** hız, basınç ve sıcaklık alanı, akış çizgileri, yüzeyde ısı taşınım katsayısı
 - **Kanat:** VLM, doğrusal olmayan taşıma çizgisi, profil sürüklemesi, yer etkisi, yan kayma
 - **Uçak:** kanat + kuyruk + gövde, denge, statik ve dinamik kararlılık, kumanda yüzeyleri
 - **İtki:** pervane (pala elemanı–girdap), motor, ESC, batarya eşleştirme; ölçülmüş pervane verisiyle kalibrasyon
@@ -22,8 +23,8 @@ Sürüm 0.9.0 (beta). Yol haritası: [ROADMAP.md](ROADMAP.md)
 |---|---|---|
 | Profil, viskoz | XFOIL (NACA 0012/2412, Re 10⁶) | Cd ≤ %1,7; Cl ≤ 0,007 |
 | Uçak VLM | AeroSandbox VLM | CL %0,15; nötr nokta %0,5 MAC; türevler ≤ %4 |
-| Pervane, yalnız çap × hatve | UIUC ölçümü, uydurmada kullanılmayan 2 pervane | durağan itki ≤ %10; güç ≤ %16 |
-| Multirotor askı gücü | 5 ölçülmüş uçuş | −%22 … +%11 |
+| Pervane, yalnız çap × hatve | UIUC ölçümü, uydurmada kullanılmayan 3 pervane | durağan itki ortalama ≤ %10 (en kötü %16), güç ≤ %16 (en kötü %19); uçuşta en kötü %19 |
+| Multirotor askısı | 5 ölçülmüş uçuş (iki kayıp katsayısı da bu uçuşlara göre seçildi) | güç −%22 … +%11, süre −%5 … +%22 |
 | Sabit kanat performansı | Anderson CP-1 örneği | ≤ %2 |
 
 Kanat sonuçları rüzgâr tüneli verisiyle henüz doğrulanmadı. Motor sıcaklığı kaba bir kestirimdir (±20 °C). Uçuş güvenliği kararlarını yalnızca bu hesaplara dayandırmayın.

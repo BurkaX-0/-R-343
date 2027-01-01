@@ -4,7 +4,6 @@
 //! sayılır ve dengede kalan kuvveti karşılar. α̇ (iz gecikmesi) türevleri yok.
 
 use super::plane::{Plane, State};
-use std::f64::consts::PI;
 
 const G: f64 = 9.80665;
 
@@ -126,57 +125,125 @@ pub fn matrices(d: &Derivatives, i: &Inertia, alpha0: f64, v: f64, rho: f64, s: 
     (lon, lat)
 }
 
-/// 4×4 özdeğerler: Faddeev–LeVerrier + Durand–Kerner
+/// 4×4 özdeğerler: dengeleme, Hessenberg indirgeme, Wilkinson kaydırmalı
+/// karmaşık QR (Golub & Van Loan §7.5). Karakteristik polinom kullanılmaz:
+/// katsayıları hızlı ve yavaş modlar bir aradayken (10⁶ : 10⁻³) yuvarlamada kayboluyordu.
 pub fn eigenvalues(a: &M4) -> [(f64, f64); 4] {
-    let mul = |x: &M4, y: &M4| {
-        let mut r = [[0.0; 4]; 4];
-        for i in 0..4 {
-            for j in 0..4 {
-                r[i][j] = (0..4).map(|k| x[i][k] * y[k][j]).sum();
-            }
-        }
-        r
-    };
-    // λ⁴ + c0 λ³ + c1 λ² + c2 λ + c3
-    let mut c = [0.0; 4];
-    let mut m = [[0.0; 4]; 4];
-    let mut prev = 1.0;
-    for (k, ck) in c.iter_mut().enumerate() {
-        for i in 0..4 {
-            m[i][i] += prev;
-        }
-        let am = mul(a, &m);
-        *ck = -(0..4).map(|i| am[i][i]).sum::<f64>() / (k + 1) as f64;
-        prev = *ck;
-        m = am;
+    type C = (f64, f64);
+    let mul = |x: C, y: C| (x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0);
+    let sub = |x: C, y: C| (x.0 - y.0, x.1 - y.1);
+    let abs = |x: C| x.0.hypot(x.1);
+    let mut r = *a;
+    if !r.iter().flatten().all(|v| v.is_finite()) {
+        return [(f64::NAN, 0.0); 4];
     }
-    let cm = |x: (f64, f64), y: (f64, f64)| (x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0);
-    let rad = 1e-9 + c.iter().enumerate().map(|(k, v)| v.abs().powf(1.0 / (k + 1) as f64)).fold(0.0, f64::max);
-    let mut z: Vec<(f64, f64)> = (0..4).map(|k| (rad * (0.4 + PI * k as f64 / 2.0).cos(), rad * (0.4 + PI * k as f64 / 2.0).sin())).collect();
-    for _ in 0..500 {
-        let mut step = 0.0f64;
+    // Dengeleme: satır ve sütun normlarını 2'nin kuvvetleriyle eşitle
+    for _ in 0..50 {
+        let mut done = true;
         for i in 0..4 {
-            let mut p = (1.0, 0.0);
-            for &ck in &c {
-                p = cm(p, z[i]);
-                p.0 += ck;
-            }
-            let mut q = (1.0, 0.0);
-            for j in 0..4 {
-                if j != i {
-                    q = cm(q, (z[i].0 - z[j].0, z[i].1 - z[j].1));
+            let c: f64 = (0..4).filter(|&j| j != i).map(|j| r[j][i].abs()).sum();
+            let w: f64 = (0..4).filter(|&j| j != i).map(|j| r[i][j].abs()).sum();
+            if c > 0.0 && w > 0.0 {
+                let f = 2f64.powi((0.5 * (w / c).log2()).round().clamp(-60.0, 60.0) as i32);
+                if f != 1.0 {
+                    done = false;
+                    for j in 0..4 {
+                        r[j][i] *= f;
+                        r[i][j] /= f;
+                    }
                 }
             }
-            let n = (q.0 * q.0 + q.1 * q.1).max(1e-300);
-            let d = ((p.0 * q.0 + p.1 * q.1) / n, (p.1 * q.0 - p.0 * q.1) / n);
-            z[i] = (z[i].0 - d.0, z[i].1 - d.1);
-            step = step.max(d.0.hypot(d.1));
         }
-        if step < 1e-14 * rad {
+        if done {
             break;
         }
     }
-    [z[0], z[1], z[2], z[3]].map(|(r, i)| (r, if i.abs() < 1e-7 * rad { 0.0 } else { i }))
+    // Hessenberg: satır takaslı eleme
+    for k in 0..2 {
+        let p = if r[k + 1][k].abs() >= (k + 2..4).map(|i| r[i][k].abs()).fold(0.0, f64::max) { k + 1 } else if k == 1 || r[2][k].abs() >= r[3][k].abs() { if k == 1 { 3 } else { 2 } } else { 3 };
+        r.swap(p, k + 1);
+        for row in r.iter_mut() {
+            row.swap(p, k + 1);
+        }
+        if r[k + 1][k] == 0.0 {
+            continue;
+        }
+        for i in k + 2..4 {
+            let f = r[i][k] / r[k + 1][k];
+            for j in 0..4 {
+                r[i][j] -= f * r[k + 1][j];
+            }
+            for row in r.iter_mut() {
+                row[k + 1] += f * row[i];
+            }
+            r[i][k] = 0.0;
+        }
+    }
+    let mut h = r.map(|row| row.map(|v| (v, 0.0)));
+    let norm = r.iter().flatten().map(|v| v.abs()).fold(0.0, f64::max);
+    let mut n = 3;
+    let mut it = 0;
+    while n > 0 {
+        let small = |h: &[[C; 4]; 4], i: usize| {
+            let d = abs(h[i][i]) + abs(h[i - 1][i - 1]);
+            abs(h[i][i - 1]) <= f64::EPSILON * if d > 0.0 { d } else { norm }
+        };
+        if small(&h, n) || it > 300 {
+            n -= 1;
+            it = 0;
+            continue;
+        }
+        it += 1;
+        let l = (1..n).rev().find(|&i| small(&h, i)).unwrap_or(0);
+        // Sağ alt 2×2'nin h[n][n]'ye yakın özdeğeri
+        let (p, q) = (h[n - 1][n - 1], h[n][n]);
+        let bc = mul(h[n - 1][n], h[n][n - 1]);
+        let d = (0.5 * (p.0 - q.0), 0.5 * (p.1 - q.1));
+        let z = { let m = mul(d, d); (m.0 + bc.0, m.1 + bc.1) };
+        let m = abs(z);
+        let sq = { let re = (0.5 * (m + z.0)).max(0.0).sqrt(); let im = (0.5 * (m - z.0)).max(0.0).sqrt(); (re, if z.1 < 0.0 { -im } else { im }) };
+        let mid = (0.5 * (p.0 + q.0), 0.5 * (p.1 + q.1));
+        let (e1, e2) = ((mid.0 + sq.0, mid.1 + sq.1), (mid.0 - sq.0, mid.1 - sq.1));
+        let mut mu = if abs(sub(e1, q)) < abs(sub(e2, q)) { e1 } else { e2 };
+        if it % 11 == 10 {
+            mu = (q.0 + abs(h[n][n - 1]), q.1); // tıkanmaya karşı olağandışı kaydırma
+        }
+        for i in l..=n {
+            h[i][i] = sub(h[i][i], mu);
+        }
+        let mut rot = [(0.0, (0.0, 0.0)); 4];
+        for k in l..n {
+            // Givens: [c, s; −s̄, c]
+            let (x, y) = (h[k][k], h[k + 1][k]);
+            let (ax, len) = (abs(x), abs(x).hypot(abs(y)));
+            let (c, s) = if len == 0.0 { (1.0, (0.0, 0.0)) } else if ax == 0.0 { (0.0, (y.0 / len, -y.1 / len)) } else {
+                let u = (x.0 / ax, x.1 / ax);
+                let t = mul(u, (y.0, -y.1));
+                (ax / len, (t.0 / len, t.1 / len))
+            };
+            rot[k] = (c, s);
+            for j in k..=n {
+                let (u, v) = (h[k][j], h[k + 1][j]);
+                let (sv, su) = (mul(s, v), mul((s.0, -s.1), u));
+                h[k][j] = (c * u.0 + sv.0, c * u.1 + sv.1);
+                h[k + 1][j] = (c * v.0 - su.0, c * v.1 - su.1);
+            }
+        }
+        for k in l..n {
+            let (c, s) = rot[k];
+            for row in h.iter_mut().take(n.min(k + 2) + 1).skip(l) {
+                let (u, v) = (row[k], row[k + 1]);
+                let (sv, su) = (mul((s.0, -s.1), v), mul(s, u));
+                row[k] = (c * u.0 + sv.0, c * u.1 + sv.1);
+                row[k + 1] = (c * v.0 - su.0, c * v.1 - su.1);
+            }
+        }
+        for i in l..=n {
+            h[i][i] = (h[i][i].0 + mu.0, h[i][i].1 + mu.1);
+        }
+    }
+    // Katlı gerçek kök yuvarlamayla çok küçük sanal kısım kazanır (ζ > 1 − 5·10⁻⁹)
+    [0, 1, 2, 3].map(|i| h[i][i]).map(|z| (z.0, if z.1.abs() <= 1e-4 * abs(z) || z.1.abs() <= 1e-13 * norm { 0.0 } else { z.1 }))
 }
 
 /// Özdeğerleri modlara ayırır (karmaşık çiftten yalnız Im > 0 olanı).
@@ -208,6 +275,7 @@ pub fn modes(a: &M4, longitudinal: bool) -> Vec<Mode> {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::PI;
     use super::super::plane::{Control, Kind, Surface};
     use super::super::{Section, Wing};
     use super::*;
@@ -225,6 +293,42 @@ mod tests {
         let get = |n| *m.iter().find(|x: &&Mode| x.name == n).unwrap();
         assert!((get("dutch_roll").re + 0.0330).abs() < 1e-3 && (get("dutch_roll").im - 0.9465).abs() < 2e-3, "{m:?}");
         assert!((get("roll").re + 0.5625).abs() < 2e-3 && (get("spiral").re + 0.0073).abs() < 2e-4, "{m:?}");
+    }
+
+    /// Katlı kökler ve çok ayrık hızlar: hayalî salınım ya da kararsızlık çıkmaz
+    #[test]
+    fn eigenvalues_of_degenerate_matrices() {
+        let check = |m: M4, want: &[(f64, f64)]| {
+            // Benzerlik dönüşümü (tam matris): S = I + alt/üst üçgen
+            for full in [false, true] {
+                let mut a = m;
+                if full {
+                    for (i, j, f) in [(0, 1, 0.5), (2, 0, -1.0), (3, 2, 0.25), (1, 3, 2.0)] {
+                        for k in 0..4 { a[i][k] += f * a[j][k]; }
+                        for row in a.iter_mut() { row[j] -= f * row[i]; }
+                    }
+                }
+                let mut e = eigenvalues(&a).to_vec();
+                for w in want {
+                    let i = (0..e.len()).min_by(|&i, &j| (e[i].0 - w.0).hypot(e[i].1 - w.1).total_cmp(&(e[j].0 - w.0).hypot(e[j].1 - w.1))).unwrap();
+                    let z = e.remove(i);
+                    let tol = 2e-4 * w.0.hypot(w.1) + 1e-12;
+                    assert!((z.0 - w.0).hypot(z.1 - w.1) < tol && (w.1 != 0.0 || z.1 == 0.0), "{full} {z:?} / {w:?}");
+                }
+            }
+        };
+        let d = |v: [f64; 4]| { let mut m = [[0.0; 4]; 4]; for i in 0..4 { m[i][i] = v[i]; } m };
+        check([[0.0; 4]; 4], &[(0.0, 0.0); 4]);
+        check(d([-1.0; 4]), &[(-1.0, 0.0); 4]);
+        check(d([-1.0, -1.0, -1.0, -0.01]), &[(-1.0, 0.0), (-1.0, 0.0), (-1.0, 0.0), (-0.01, 0.0)]);
+        let mut m = d([-0.1; 4]);
+        (m[0][1], m[1][0], m[2][3], m[3][2]) = (1.0, -1.0, 1.0, -1.0);
+        check(m, &[(-0.1, 1.0), (-0.1, 1.0), (-0.1, -1.0), (-0.1, -1.0)]);
+        // Eski çözüm burada +0.69 ± 1.69i (kararsız salınım) veriyordu
+        let mut m = d([-1e6, -1.0, -1e-3, -1e-3]);
+        (m[2][3], m[3][2]) = (1.0, -1e-2);
+        let e = modes(&m, false);
+        assert!(e.iter().all(|z| z.re < 0.0) && e.iter().any(|z| (z.im - 0.1).abs() < 1e-9 && (z.re + 1e-3).abs() < 1e-9), "{e:?}");
     }
 
     fn rect(semi: f64, c: f64) -> Wing {

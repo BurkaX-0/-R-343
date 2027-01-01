@@ -12,9 +12,16 @@ async fn call(cmd: String, args: serde_json::Value) -> Result<serde_json::Value,
 /// Yerel "farklı kaydet" penceresi; kullanıcı vazgeçerse false.
 /// Yol her zaman kullanıcının pencerede seçtiği yoldur, arayüzden gelmez.
 #[tauri::command]
-async fn save_text(name: String, text: String) -> Result<bool, String> {
+async fn save_text(window: tauri::WebviewWindow, name: String, text: String) -> Result<bool, String> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_else(|| "txt".into());
-    let Some(file) = rfd::AsyncFileDialog::new().set_file_name(&name).add_filter(ext.clone(), &[ext]).save_file().await else {
+    let Some(file) = rfd::AsyncFileDialog::new()
+        // Üst pencere verilmezse pencere uygulamanın arkasında açılabilir
+        .set_parent(&window)
+        .set_file_name(&name)
+        .add_filter(ext.clone(), &[ext])
+        .save_file()
+        .await
+    else {
         return Ok(false);
     };
     std::fs::write(file.path(), text).map_err(|e| e.to_string())?;

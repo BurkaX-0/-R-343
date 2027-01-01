@@ -37,7 +37,7 @@ html[lang="en"] [data-tr], html[lang="tr"] [data-en] { display: none; }
 <body>
 <header><button id="lang" type="button">Türkçe</button></header>
 <main>
-<svg class="logo" viewBox="0 0 236 64" role="img" aria-label="ΓR-343"><path d="M4 6h34v9H14v43H4z" fill="#1e2833"/><text x="44" y="58" fill="#1e2833" font-size="70" font-weight="700" font-family="Atkinson Hyperlegible Next, sans-serif" letter-spacing="-1">R-343</text></svg>
+<svg class="logo" viewBox="0 0 240 64" role="img" aria-label="ΓR-343"><path d="M4 6h34v9H14v43H4z" fill="#1e2833"/><text x="44" y="58" fill="#1e2833" font-size="70" font-weight="700" font-family="Atkinson Hyperlegible Next, sans-serif" letter-spacing="-1">R-343</text></svg>
 <h1><span data-en>From airfoil to mission: aerodynamics and electric propulsion in one desktop app.</span><span data-tr>Profilden göreve: aerodinamik ve elektrikli itki tek masaüstü uygulamasında.</span></h1>
 <p data-en>For fixed-wing, multirotor and VTOL aircraft. Free, works offline, in English and Turkish.</p>
 <p data-tr>Sabit kanat, multirotor ve VTOL için. Ücretsizdir, çevrimdışı çalışır, Türkçe ve İngilizcedir.</p>
@@ -46,21 +46,21 @@ html[lang="en"] [data-tr], html[lang="tr"] [data-en] { display: none; }
 <p class="small" data-tr>Beta 0.9.0, 10 MB'tan küçük. Yükleyici imzalı olmadığı için Windows SmartScreen uyarı verebilir. Çalıştırmadan önce indirme sayfasındaki SHA-256 değerini karşılaştırın.</p>
 <figure><img src="img/performance.webp" width="1440" height="1000" alt="Performance tab"><figcaption><span data-en>Flight performance from your own aircraft geometry, motor, propeller and battery.</span><span data-tr>Kendi uçak geometriniz, motorunuz, pervaneniz ve bataryanızla uçuş performansı.</span></figcaption></figure>
 <div class="pair">
-<figure><img src="img/airfoil.webp" width="1440" height="1000" alt="Airfoil tab"><figcaption><span data-en>Viscous airfoil analysis with 2174 airfoils built in.</span><span data-tr>2174 hazır profille viskoz profil analizi.</span></figcaption></figure>
-<figure><img src="img/aircraft.webp" width="1440" height="1000" alt="Aircraft tab"><figcaption><span data-en>Trim, neutral point and dynamic modes.</span><span data-tr>Denge, nötr nokta ve dinamik modlar.</span></figcaption></figure>
+<figure><img src="img/airfoil.webp" width="1440" height="1000" alt="Airfoil tab"><figcaption><span data-en>Flow field and surface heat transfer; 2174 airfoils built in.</span><span data-tr>Akış alanı ve yüzey ısı taşınımı; 2174 hazır profil.</span></figcaption></figure>
+<figure><img src="img/aircraft.webp" width="1440" height="1000" alt="Aircraft tab"><figcaption><span data-en>Streamlines, trim, neutral point and dynamic modes.</span><span data-tr>Akış çizgileri, denge, nötr nokta ve dinamik modlar.</span></figcaption></figure>
 <figure><img src="img/multirotor.webp" width="1440" height="1000" alt="Multirotor tab"><figcaption><span data-en>Hover time, range and limits for multirotors.</span><span data-tr>Multirotor için askı süresi, menzil ve sınırlar.</span></figcaption></figure>
 <figure><img src="img/mission.webp" width="1440" height="1000" alt="Mission tab"><figcaption><span data-en>Battery budget for a VTOL mission, transition included.</span><span data-tr>Geçiş dahil VTOL görevinin batarya bütçesi.</span></figcaption></figure>
 </div>
 <h2><span data-en>How accurate is it?</span><span data-tr>Ne kadar doğru?</span></h2>
 <div class="wrap"><table>
 <tr><th><span data-en>Model</span><span data-tr>Model</span></th><th><span data-en>Compared with</span><span data-tr>Karşılaştırma</span></th><th><span data-en>Difference</span><span data-tr>Fark</span></th></tr>
-<tr><td><span data-en>Viscous airfoil</span><span data-tr>Viskoz profil</span></td><td>XFOIL, NACA 0012 / 2412, Re 10⁶</td><td>Cd ≤ 1.7 %, Cl ≤ 0.007</td></tr>
-<tr><td><span data-en>Aircraft</span><span data-tr>Uçak</span></td><td>AeroSandbox VLM</td><td><span data-en>CL 0.15 %, neutral point 0.5 % MAC</span><span data-tr>CL %0,15; nötr nokta %0,5 MAC</span></td></tr>
-<tr><td><span data-en>Propeller, size only</span><span data-tr>Pervane, yalnız ölçü</span></td><td><span data-en>UIUC wind-tunnel data, propellers not used for tuning</span><span data-tr>UIUC ölçümü, uydurmada kullanılmayan pervaneler</span></td><td><span data-en>static thrust ≤ 10 %, power ≤ 16 %</span><span data-tr>durağan itki ≤ %10, güç ≤ %16</span></td></tr>
-<tr><td><span data-en>Hover power</span><span data-tr>Askı gücü</span></td><td><span data-en>Five measured flights</span><span data-tr>Beş ölçülmüş uçuş</span></td><td>−22 % … +11 %</td></tr>
+<tr><td><span data-en>Viscous airfoil</span><span data-tr>Viskoz profil</span></td><td>XFOIL, NACA 0012 / 2412, Re 10⁶</td><td><span data-en>Cd ≤ 1.7 %, Cl ≤ 0.007</span><span data-tr>Cd ≤ %1,7; Cl ≤ 0,007</span></td></tr>
+<tr><td><span data-en>Aircraft</span><span data-tr>Uçak</span></td><td>AeroSandbox VLM</td><td><span data-en>CL 0.15 %, neutral point 0.5 % MAC</span><span data-tr>CL %0,15; nötr nokta %0,5 MAC</span></td></tr>
+<tr><td><span data-en>Propeller, size only</span><span data-tr>Pervane, yalnız ölçü</span></td><td><span data-en>UIUC wind-tunnel data, propellers not used for tuning</span><span data-tr>UIUC ölçümü, uydurmada kullanılmayan pervaneler</span></td><td><span data-en>static, on average: thrust ≤ 10 %, power ≤ 16 %; worst case 19 %</span><span data-tr>durağan, ortalama: itki ≤ %10, güç ≤ %16; en kötü %19</span></td></tr>
+<tr><td><span data-en>Hover power</span><span data-tr>Askı gücü</span></td><td><span data-en>Five measured flights</span><span data-tr>Beş ölçülmüş uçuş</span></td><td><span data-en>power −22 % … +11 %, time −5 % … +22 %</span><span data-tr>güç −%22 … +%11, süre −%5 … +%22</span></td></tr>
 </table></div>
-<p data-en>One static thrust test of your own propeller improves the last two. Wing results have not yet been checked against wind-tunnel data. Do not base flight-safety decisions on these numbers alone.</p>
-<p data-tr>Pervanenizin tek bir durağan itki testi son iki satırı iyileştirir. Kanat sonuçları henüz rüzgâr tüneli verisiyle karşılaştırılmadı. Uçuş güvenliği kararlarını yalnızca bu sayılara dayandırmayın.</p>
+<p data-en>A static thrust test of your own propeller improves the static and hover results. Wing results have not yet been checked against wind-tunnel data. Do not base flight-safety decisions on these numbers alone.</p>
+<p data-tr>Pervanenizin durağan itki testi, durağan ve askı sonuçlarını iyileştirir. Kanat sonuçları henüz rüzgâr tüneli verisiyle karşılaştırılmadı. Uçuş güvenliği kararlarını yalnızca bu sayılara dayandırmayın.</p>
 </main>
 <footer><a href="https://github.com/BurkaX-0/-R-343">GitHub</a>, <a href="https://github.com/BurkaX-0/-R-343/blob/main/DATA-LICENSE.md"><span data-en>data sources</span><span data-tr>veri kaynakları</span></a></footer>
 <script>

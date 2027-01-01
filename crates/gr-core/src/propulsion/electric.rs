@@ -82,7 +82,7 @@ pub struct Esc {
 impl Esc {
     /// Dönüştürme kaybı (tam gaz) ve kısmi gaz kaybı (anahtarlama + akım
     /// dalgalanması) oranı: LOSS + K_SW·(1 − d)². K_SW dört DJI F550 askı uçuşuna
-    /// ve MDV-X4 uçuşuna birlikte seçildi (copter.rs testi: güç −%20…+%10).
+    /// ve MDV-X4 uçuşuna birlikte seçildi (copter.rs testi: güç −%22…+%11, süre −%5…+%22).
     pub const LOSS: f64 = 0.02;
     pub const K_SW: f64 = 0.25;
     /// Kart tüketimi [W]
@@ -93,7 +93,7 @@ impl Esc {
         Esc { r: (2.0 / i_max.max(1.0)).clamp(0.003, 0.2), i_max }
     }
     pub fn loss(&self, v_bat: f64, i_motor: f64, duty: f64) -> f64 {
-        let d = duty.clamp(0.0, 1.0);
+        let (d, i_motor) = (duty.clamp(0.0, 1.0), i_motor.abs());
         i_motor * i_motor * self.r + (Self::LOSS + Self::K_SW * (1.0 - d).powi(2)) * v_bat * d * i_motor + Self::IDLE
     }
 }
@@ -266,5 +266,21 @@ mod tests {
         // Soğuk batarya daha kısa sürer
         let c = Battery { temp_c: 0.0, ..b.clone() };
         assert!(c.endurance(400.0, 1.0, 0.2).0 < b.endurance(400.0, 1.0, 0.2).0);
+    }
+
+    /// Bütün SoC aralığında süre × güç, gösterilen kullanılabilir enerjiyle aynı
+    #[test]
+    fn endurance_matches_displayed_usable_energy() {
+        for (chemistry, temp_c) in [(Chemistry::LiPo, 25.0), (Chemistry::LiHv, 0.0), (Chemistry::LiIon, 10.0)] {
+            let b = Battery { chemistry, series: 6, parallel: 2, cell_ah: 5.0, c_rate: 30.0, r_cell: 1e-6, mass: 0.0, temp_c };
+            let e = b.endurance(10.0, 1.0, 0.0).0 * 10.0 / 3600.0;
+            assert!((e / (b.energy_wh() * b.energy_factor()) - 1.0).abs() < 5e-3, "{chemistry:?} {e}");
+            // Yedek yüksekse de, kesme geriliminde de süre sonlu ve tutarlı
+            assert!(b.endurance(10.0, 0.5, 0.2).0 < b.endurance(10.0, 1.0, 0.2).0);
+        }
+        // Ağır yükte kesme gerilimi yedekten önce gelir
+        let b = Battery { chemistry: Chemistry::LiPo, series: 4, parallel: 1, cell_ah: 5.0, c_rate: 30.0, r_cell: 0.006, mass: 0.5, temp_c: 25.0 };
+        let (_, soc, cut) = b.endurance(900.0, 1.0, 0.1);
+        assert!(cut && soc > 0.1);
     }
 }

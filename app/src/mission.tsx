@@ -4,11 +4,10 @@ import { useDocVersion, useField } from "./project";
 import { Plot } from "./plot";
 import { Num, Quantity, useQ } from "./unitsys";
 import { saveText } from "./files";
-import { parseNum } from "./wing";
 import { useSolve } from "./useSolve";
 import { aeroArgs, AeroInputs } from "./performance";
 import { copterArgs } from "./multirotor";
-import { BatteryInfo, batteryArgs, clock, driveArgs, envArgs, EnvInputs, n, Warnings } from "./drive";
+import { BatteryInfo, batteryArgs, clock, driveArgs, envArgs, EnvInputs, n, need, Warnings } from "./drive";
 
 type Kind = "idle" | "hover" | "vclimb" | "vdescent" | "transition" | "back" | "cruise" | "climb" | "descent";
 interface PhaseF {
@@ -56,21 +55,17 @@ const FIELDS: Record<Kind, ("time" | "speed" | "rate" | "height")[]> = {
   climb: ["speed", "rate", "height"],
   descent: ["speed", "rate", "height"],
 };
-const need = (s: string) => {
-  const v = parseNum(s);
-  if (!Number.isFinite(v)) throw new Error("number");
-  return v;
-};
 
 export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: boolean; vtol: boolean }) {
   const ver = useDocVersion();
   const q = useQ();
   const [phases, setPhases] = useField<PhaseF[]>(vtol ? "mission.vtol" : "mission.fixed", vtol ? VTOL_DEF : FW_DEF);
   const [liftCda, setLiftCda] = useField("mission.liftCda", "0.006");
-  const { res, error, busy } = useSolve<MissionRes>(
+  const { res, args, error, stale, busy } = useSolve<MissionRes>(
+    t,
     "mission",
     async () => ({
-      aircraft: await aeroArgs(t),
+      aircraft: await aeroArgs(),
       drive: driveArgs("fwd"),
       battery: batteryArgs(),
       env: envArgs(),
@@ -80,8 +75,8 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
     }),
     [ver],
     active,
-    t.invalidNumbers,
   );
+  const kindAt = (i: number): Kind => (args?.phases as { kind: Kind }[] | undefined)?.[i]?.kind ?? "cruise";
   const kinds: Kind[] = vtol ? ["idle", "vclimb", "hover", "transition", "climb", "cruise", "descent", "back", "vdescent"] : ["idle", "climb", "cruise", "descent"];
   const patch = (i: number, o: Partial<PhaseF>) => setPhases(phases.map((p, k) => (k === i ? { ...p, ...o } : p)));
   const move = (i: number, d: number) => {
@@ -89,7 +84,7 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
     [a[i], a[i + d]] = [a[i + d], a[i]];
     setPhases(a);
   };
-  const Q: Record<string, [string, Quantity | undefined]> = { time: ["s", undefined], speed: ["", "speed"], rate: ["", "speed"], height: ["", "alt"] };
+  const Q: Record<string, [string, Quantity | undefined]> = { time: ["s", undefined], speed: ["", "speed"], rate: ["", "climb"], height: ["", "alt"] };
   const T: number[] = [0];
   const S: number[] = [100];
   const pw: { x: number[]; y: number[] } = { x: [], y: [] };
@@ -102,7 +97,7 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
   }
   const csv = () => {
     const l = ["phase,time_s,distance_m,energy_Wh,avg_W,max_W,soc_end,min_V,max_A,status"];
-    res?.phases.forEach((r, i) => l.push([phases[i]?.kind ?? "", r.time, r.distance, r.energy, r.power, r.powerMax, r.socEnd, r.vMin ?? "", r.iMax, r.status].join(",")));
+    res?.phases.forEach((r, i) => l.push([kindAt(i), r.time, r.distance, r.energy, r.power, r.powerMax, r.socEnd, r.vMin ?? "", r.iMax, r.status].join(",")));
     void saveText(l.join("\n"), "mission.csv", "text/csv");
   };
   return (
@@ -155,8 +150,12 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
         )}
         <EnvInputs t={t} />
       </aside>
-      <div class="plots">
-        {error && <p class="error">{error}</p>}
+      <div class={stale ? "plots stale" : "plots"}>
+        {error && (
+          <p class="error" role="alert">
+            {error} {stale && t.staleResults}
+          </p>
+        )}
         {busy && <p class="note">{t.computingPolars}</p>}
         {res && (
           <>
@@ -170,7 +169,7 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
               <dt>{t.batteryLeft}</dt>
               <dd>{n(Math.max(0, res.socEnd) * 100, 0)} %</dd>
             </dl>
-            {res.phases.map((r, i) => r.status !== "ok" && <p class="error">{`${i + 1}. ${t[`ph_${phases[i]?.kind ?? "cruise"}`]}: ${(t as unknown as Record<string, string>)[`ms_${r.status}`]}`}</p>)}
+            {res.phases.map((r, i) => r.status !== "ok" && <p key={i} class="error">{`${i + 1}. ${t[`ph_${kindAt(i)}`]}: ${(t as unknown as Record<string, string>)[`ms_${r.status}`]}`}</p>)}
             <Warnings t={t} list={res.warnings} />
             {res.ok && <p class="note">{t.missionOk}</p>}
             {res.reserveTimes && (
@@ -203,7 +202,7 @@ export function MissionWorkspace({ t, active, vtol }: { t: Strings; active: bool
                   {res.phases.map((r, i) => (
                     <tr key={i}>
                       <td>
-                        {i + 1}. {t[`ph_${phases[i]?.kind ?? "cruise"}`]}
+                        {i + 1}. {t[`ph_${kindAt(i)}`]}
                       </td>
                       <td>{clock(r.time)}</td>
                       <td>{n(q.v("dist", r.distance / 1000), 2)}</td>

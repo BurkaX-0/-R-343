@@ -100,6 +100,10 @@ pub fn isa(z: f64) -> Result<AtmosphereState, AtmosphereError> {
 /// (havacılıkta "ISA+15" gibi sıcak gün analizleri için olağan yöntem).
 pub fn isa_with_offset(z: f64, delta_t: f64) -> Result<AtmosphereState, AtmosphereError> {
     let base = isa(z)?;
+    // Fiziksel olmayan sapma (mutlak sıfıra yakın ya da altı, NaN) reddedilir
+    if !(100.0..=1000.0).contains(&(base.temperature + delta_t)) {
+        return Err(AtmosphereError::OutOfRange(z));
+    }
     Ok(state_from_tp(base.temperature + delta_t, base.pressure))
 }
 
@@ -214,5 +218,12 @@ mod tests {
         let s = isa(0.0).unwrap();
         let re = reynolds(15.0, 0.25, &s);
         assert!((re - 256_726.0).abs() < 50.0, "{re}");
+    }
+
+    #[test]
+    fn unphysical_offset_is_rejected() {
+        assert!(isa_with_offset(0.0, -300.0).is_err() && isa_with_offset(0.0, f64::NAN).is_err());
+        let s = isa_with_offset(0.0, 15.0).unwrap();
+        assert!((s.density - 101_325.0 / (R_AIR * 303.15)).abs() < 1e-12);
     }
 }

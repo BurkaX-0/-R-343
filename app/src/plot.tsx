@@ -59,6 +59,19 @@ function extent(series: Series[], key: "x" | "y"): [number, number] {
   return [lo - pad, hi + pad];
 }
 
+/** Sonlu olmayan noktada çizgi kesilir, boşluk düz çizgiyle geçilmez */
+function trace(s: Series, X: (v: number) => number, Y: (v: number) => number): string {
+  let d = "";
+  let pen = "M";
+  s.x.forEach((v, k) => {
+    if (Number.isFinite(v) && Number.isFinite(s.y[k])) {
+      d += `${pen}${X(v).toFixed(1)},${Y(s.y[k]).toFixed(1)}`;
+      pen = "L";
+    } else pen = "M";
+  });
+  return d;
+}
+
 export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, height, xDomain, yDomain }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
@@ -70,7 +83,18 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
     return () => ro.disconnect();
   }, []);
 
-  const m = { l: 52, r: 14, t: 20, b: 38 };
+  // Gösterge verinin üstüne binmesin diye çerçevenin üstünde, sığmazsa alt satıra geçer
+  const named = series.filter((s) => s.label);
+  const legend: { s: Series; x: number; row: number }[] = [];
+  const left = 24 + 6 * (yLabel?.length ?? 0);
+  let [lx, row] = [left, 0];
+  for (const s of named) {
+    const w = 40 + 5.8 * s.label!.length;
+    if (lx > left && lx + w > width) [lx, row] = [left, row + 1];
+    legend.push({ s, x: lx, row });
+    lx += w;
+  }
+  const m = { l: 52, r: 14, t: 20 + 15 * row, b: 38 };
   const pw = width - m.l - m.r;
   const ph = height - m.t - m.b;
   let [x0, x1] = xDomain ?? extent(series, "x");
@@ -128,16 +152,13 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
           {series.map((s, i) => (
             <g key={i}>
               {!s.noLine && (
-                <polyline
+                <path
                   fill="none"
                   stroke={s.color ?? "var(--data)"}
                   stroke-width={s.width ?? 1.5}
                   stroke-dasharray={s.dash}
                   stroke-linejoin="round"
-                  points={s.x
-                    .map((v, k) => (Number.isFinite(v) && Number.isFinite(s.y[k]) ? `${X(v).toFixed(1)},${Y(s.y[k]).toFixed(1)}` : ""))
-                    .filter(Boolean)
-                    .join(" ")}
+                  d={trace(s, X, Y)}
                 />
               )}
               {s.markers &&
@@ -159,18 +180,16 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
             {yLabel}
           </text>
         )}
-        {series.some((s) => s.label) && (
+        {legend.length > 0 && (
           <g class="legend">
-            {series
-              .filter((s) => s.label)
-              .map((s, i) => (
-                <g key={i} transform={`translate(${m.l + pw - 120}, ${m.t + 14 + i * 16})`}>
-                  <line x1={0} x2={22} y1={-4} y2={-4} stroke={s.color ?? "var(--data)"} stroke-width={s.width ?? 1.5} stroke-dasharray={s.dash} />
-                  <text x={28} y={0}>
-                    {s.label}
-                  </text>
-                </g>
-              ))}
+            {legend.map(({ s, x, row }, i) => (
+              <g key={i} transform={`translate(${x}, ${12 + row * 15})`}>
+                {s.noLine ? <circle cx={11} cy={-4} r={2.6} fill="#fff" stroke={s.color ?? "var(--data)"} stroke-width={1.3} /> : <line x1={0} x2={22} y1={-4} y2={-4} stroke={s.color ?? "var(--data)"} stroke-width={s.width ?? 1.5} stroke-dasharray={s.dash} />}
+                <text x={28} y={0}>
+                  {s.label}
+                </text>
+              </g>
+            ))}
           </g>
         )}
       </svg>

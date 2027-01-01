@@ -11,6 +11,10 @@ interface Props {
   quads?: number[][][];
   /** panel başına değer (i·ns + j), renk için */
   values?: number[];
+  /** Renk ölçeği duraklarına eşlenen 0–1 değer; yoksa tek renkli |değer| */
+  color?: (v: number) => string;
+  /** Akış çizgileri (panellerle aynı eksenlerde) */
+  lines?: number[][][];
   height: number;
   label: string;
   resetLabel: string;
@@ -20,7 +24,7 @@ const LIGHT = [0xe6, 0xea, 0xed];
 const DATA = [0x2a, 0x5c, 0x8a];
 const mix = (t: number) => `rgb(${LIGHT.map((c, k) => Math.round(c + (DATA[k] - c) * t)).join(",")})`;
 
-export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, height, label, resetLabel }: Props) {
+export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, color, lines = [], height, label, resetLabel }: Props) {
   const [az, setAz] = useState(235);
   const [el, setEl] = useState(38);
   const drag = useRef<{ x: number; y: number; az: number; el: number } | null>(null);
@@ -37,8 +41,9 @@ export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, hei
 
   const p3 = (p: number[]) => [dot(p, u), dot(p, v), dot(p, w)];
   const proj = freeQuads ? freeQuads.flat().map(p3) : pts.map(p3);
-  const us = proj.map((p) => p[0]);
-  const vs = proj.map((p) => p[1]);
+  const fit = lines.length ? [...proj, ...lines.flat().map(p3)] : proj;
+  const us = fit.map((p) => p[0]);
+  const vs = fit.map((p) => p[1]);
   const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
   const pad = 16;
   const sc = Math.min((width - 2 * pad) / (u1 - u0 || 1), (height - 2 * pad) / (v1 - v0 || 1));
@@ -50,16 +55,24 @@ export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, hei
   // Hücum kenarındaki tekil değerler ölçeği bastırmasın: 95. yüzdelik
   const vmax = values && values.length ? values.map(Math.abs).sort((p, q) => p - q)[Math.floor(0.95 * (values.length - 1))] || 1 : 1;
   const idx = (i: number, j: number) => i * (ns + 1) + j;
-  const quads: { d: string; depth: number; fill: string }[] = [];
+  const quads: { d: string; depth: number; fill: string; line?: boolean }[] = [];
   const push = (c: number[][], value: number | undefined) => {
     const depth = c.reduce((s, p) => s + p[2], 0) / 4;
     const val = value != null ? Math.sqrt(Math.min(1, Math.abs(value) / vmax)) : 0;
-    quads.push({ d: `M${c.map((p) => `${sx(p).toFixed(1)},${sy(p).toFixed(1)}`).join("L")}Z`, depth, fill: mix(0.08 + 0.85 * val) });
+    quads.push({ d: `M${c.map((p) => `${sx(p).toFixed(1)},${sy(p).toFixed(1)}`).join("L")}Z`, depth, fill: color && value != null ? color(value) : mix(0.08 + 0.85 * val) });
   };
   if (freeQuads) for (let k = 0; k < freeQuads.length; k++) push(proj.slice(4 * k, 4 * k + 4), values?.[k]);
   else
     for (let i = 0; i < nc; i++)
       for (let j = 0; j < ns; j++) push([idx(i, j), idx(i, j + 1), idx(i + 1, j + 1), idx(i + 1, j)].map((k) => proj[k]), values?.[i * ns + j]);
+  // Çizgiler kısa parçalar hâlinde panellerle birlikte derinliğe göre sıralanır
+  for (const l of lines) {
+    const q = l.map(p3);
+    for (let i = 0; i + 1 < q.length; i += 2) {
+      const c = q.slice(i, i + 3);
+      quads.push({ d: `M${c.map((p) => `${sx(p).toFixed(1)},${sy(p).toFixed(1)}`).join("L")}`, depth: c.reduce((s, p) => s + p[2], 0) / c.length, fill: "none", line: true });
+    }
+  }
   quads.sort((p, q) => p.depth - q.depth);
 
   const onDown = (ev: PointerEvent) => {
@@ -96,7 +109,7 @@ export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, hei
         onKeyDown={onKey}
       >
         {quads.map((q, k) => (
-          <path key={k} d={q.d} fill={q.fill} stroke="var(--ink)" stroke-width={0.35} stroke-linejoin="round" />
+          <path key={k} d={q.d} fill={q.fill} stroke={q.line ? "var(--data)" : "var(--ink)"} stroke-width={q.line ? 0.9 : 0.35} stroke-linejoin="round" />
         ))}
       </svg>
       <figcaption>

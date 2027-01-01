@@ -6,7 +6,7 @@
 //! Kaynaklar: Katz & Plotkin, *Low-Speed Aerodynamics*, §12.3;
 //! Etkin uzunluk ve nötr nokta tanımları: Etkin, *Dynamics of Flight*, §2.
 
-use super::vlm::{add, cross, dot, norm, ring_velocity, scale, sub, V3};
+use super::vlm::{add, cross, dot, norm, ring_velocity, ring_velocity_core, CORE, scale, sub, V3};
 use super::{mesh, Wing, WingRef};
 use crate::airfoil::panel::Lu;
 use std::f64::consts::PI;
@@ -98,6 +98,8 @@ pub struct Plane {
     weights: Vec<Vec<f64>>,
     /// Gövdenin (Munk) moment eğimleri: (ΔCmα, ΔCnβ) [1/rad]
     pub body: (f64, f64),
+    /// [kaynak · n + hedef]: yüzeyler arası etkide girdap çekirdeği kullanılsın mı
+    cored: Vec<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +120,8 @@ pub struct PlaneResult {
     /// Panel başına ΔCp (3B görünüm)
     pub dcp: Vec<f64>,
     pub strips: Vec<Strip>,
+    /// Halka şiddetleri / V∞
+    pub gamma: Vec<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -208,66 +212,126 @@ impl Plane {
                 Grid { nc: m.nc, ns, pts, s_local, semi: s.wing.sections.last().unwrap().y, symmetric }
             })
             .collect();
-        // 2) Birleşim: dikey kuyruğun kök/uç kenarı bir simetrik yüzeyin orta
-        // çizgisine yakınsa (montaj açısı, kamber) o çizgiye oturtulur; aksi
-        // hâlde kenarın serbest girdabı komşu kontrol noktalarına çok yaklaşır
-        // ve sistem neredeyse tekilleşir. Kayma yükseklik boyunca doğrusal azalır.
+        // 2) Birleşim: dikey kuyruk bir simetrik yüzeyin orta çizgisine
+        // değiyor ya da onu kesiyorsa ağ o çizgiye oturtulur (kökte, uçta ya da
+        // en yakın ara sırada). Aksi hâlde simetrik yüzeyin orta çizgisindeki
+        // veter yönlü girdap, dikey kuyruğun kontrol noktalarının dibinden
+        // geçer ve sonuç ağa göre işaret bile değiştirir.
         let centre: Vec<Option<Vec<V3>>> = grids
             .iter()
             .map(|g| g.symmetric.then(|| (0..=g.nc).map(|i| g.pts[i * (g.ns + 1) + g.ns / 2]).collect()))
             .collect();
-        // Ana yüzeyin orta çizgi düğümüne çok yakın kök/uç düğümü doğrudan o
-        // düğüme taşınır (girdap uç noktaları çakışsın; aksi hâlde uç noktası
-        // kaymaları yakın alanda sahte hız üretir).
-        let host_node = |q: V3, chord: f64| -> Option<V3> {
-            centre
-                .iter()
-                .flatten()
-                .flat_map(|l| l.iter())
-                .filter(|h| q[1].abs() < 1e-9 && (h[0] - q[0]).abs() < 0.02 * chord && (h[2] - q[2]).abs() < 0.1 * chord)
-                .min_by(|a, b| (a[0] - q[0]).abs().total_cmp(&(b[0] - q[0]).abs()))
-                .copied()
-        };
-        let host_dz = |q: V3, chord: f64| -> f64 {
-            let mut best: Option<f64> = None;
-            for line in centre.iter().flatten() {
-                if q[1].abs() > 1e-9 {
-                    continue;
-                }
-                for w in line.windows(2) {
-                    let (a, b) = (w[0], w[1]);
-                    if (b[0] - a[0]).abs() < 1e-15 || q[0] < a[0].min(b[0]) - 1e-9 || q[0] > a[0].max(b[0]) + 1e-9 {
-                        continue;
-                    }
-                    let z = a[2] + (q[0] - a[0]) / (b[0] - a[0]) * (b[2] - a[2]);
-                    let dz = z - q[2];
-                    if dz.abs() < 0.1 * chord && best.is_none_or(|v| dz.abs() < v.abs()) {
-                        best = Some(dz);
-                    }
+        // Orta çizginin x'teki yüksekliği; önde hücum kenarı, geride iz (+x) yüksekliği
+        let line_z = |l: &[V3], x: f64| -> f64 {
+            let n = l.len() - 1;
+            if x <= l[0][0] {
+                return l[0][2];
+            }
+            for w in l.windows(2) {
+                if x <= w[1][0] && w[1][0] > w[0][0] {
+                    return w[0][2] + (x - w[0][0]) / (w[1][0] - w[0][0]) * (w[1][2] - w[0][2]);
                 }
             }
-            best.unwrap_or(0.0)
+            l[n][2]
         };
-        for g in grids.iter_mut().filter(|g| !g.symmetric) {
-            let w = g.ns + 1;
-            let col = |g: &Grid, j: usize| -> Vec<V3> { (0..=g.nc).map(|i| g.pts[i * w + j]).collect() };
-            let (root, tip) = (col(g, 0), col(g, g.ns));
-            let c_root = (root[g.nc][0] - root[0][0]).abs().max(1e-9);
-            let c_tip = (tip[g.nc][0] - tip[0][0]).abs().max(1e-9);
-            // Kaydırma vektörü: düğüm eşleşirse tam (x, z), yoksa yalnız z
-            let shift = |q: V3, c: f64| -> [f64; 2] {
-                match host_node(q, c) {
-                    Some(h) => [h[0] - q[0], h[2] - q[2]],
-                    None => [0.0, host_dz(q, c)],
+        // Birleşik (ağları oturan) yüzey çiftleri: aralarında çekirdek kullanılmaz
+        let mut joined: Vec<(usize, usize)> = vec![];
+        for gi in 0..grids.len() {
+            if grids[gi].symmetric {
+                continue;
+            }
+            let g = &mut grids[gi];
+            let (w, nc, ns) = (g.ns + 1, g.nc, g.ns);
+            let height = g.pts[ns][2] - g.pts[0][2];
+            // Kenar sırası `j`yi (kök ya da uç) çizgiye taşır; kayma öbür kenara doğrusal azalır
+            let mut used = [false; 2];
+            let mut interior = false;
+            for (hi, line) in centre.iter().enumerate() {
+                let Some(line) = line else { continue };
+                let (x0, x1) = (line[0][0], line[line.len() - 1][0]);
+                let row = |g: &Grid, j: usize| -> Vec<V3> { (0..=nc).map(|i| g.pts[i * w + j]).collect() };
+                let mut snapped = false;
+                for (e, j) in [(0, 0), (1, ns)] {
+                    let r = row(g, j);
+                    let c = (r[nc][0] - r[0][0]).abs().max(1e-9);
+                    let d: Vec<f64> = r.iter().map(|q| line_z(line, q[0]) - q[2]).collect();
+                    let over: Vec<f64> = r.iter().zip(&d).filter(|(q, _)| q[0] >= x0 - 1e-9 && q[0] <= x1 + 1e-9).map(|(_, d)| *d).collect();
+                    // Çizgi kuyruğun içinden geçiyorsa bir yerde yaklaşması yeter; dışındaysa
+                    // ortalama uzaklığa bakılır (yalnız ucu yaklaşan eğik yüzey birleşmez)
+                    let inside = |v: f64| if e == 0 { v >= 0.0 } else { v <= 0.0 };
+                    let mean = over.iter().map(|v| v.abs()).sum::<f64>() / over.len().max(1) as f64;
+                    let touch = !over.is_empty() && (mean < 0.1 * c || over.iter().any(|&v| inside(v) && v.abs() < 0.1 * c));
+                    if used[e] || !touch || r.iter().any(|q| q[1].abs() > 1e-9) || d.iter().any(|v| v.abs() > 0.4 * height) {
+                        continue;
+                    }
+                    // Orta çizgi düğümüne çok yakın düğüm doğrudan o düğüme taşınır
+                    // (girdap uç noktaları çakışsın), değilse yalnız z
+                    let dr: Vec<[f64; 2]> = r
+                        .iter()
+                        .zip(&d)
+                        .map(|(q, &dz)| {
+                            let near = line.iter().filter(|h| (h[0] - q[0]).abs() < 0.02 * c).min_by(|a, b| (a[0] - q[0]).abs().total_cmp(&(b[0] - q[0]).abs()));
+                            near.map_or([0.0, dz], |h| [h[0] - q[0], h[2] - q[2]])
+                        })
+                        .collect();
+                    for k in 0..=ns {
+                        let t = (g.s_local[k] / g.semi).clamp(0.0, 1.0);
+                        let f = if e == 0 { 1.0 - t } else { t };
+                        for i in 0..=nc {
+                            g.pts[i * w + k][0] += f * dr[i][0];
+                            g.pts[i * w + k][2] += f * dr[i][1];
+                        }
+                    }
+                    used[e] = true;
+                    snapped = true;
                 }
-            };
-            let dr: Vec<[f64; 2]> = root.iter().map(|&q| shift(q, c_root)).collect();
-            let dt: Vec<[f64; 2]> = tip.iter().map(|&q| shift(q, c_tip)).collect();
-            for j in 0..=g.ns {
-                let t = (g.s_local[j] / g.semi).clamp(0.0, 1.0);
-                for i in 0..=g.nc {
-                    g.pts[i * w + j][0] += (1.0 - t) * dr[i][0] + t * dt[i][0];
-                    g.pts[i * w + j][2] += (1.0 - t) * dr[i][1] + t * dt[i][1];
+                if !snapped && !interior && ns >= 2 && height > 0.0 {
+                    // Çizgi dikey kuyruğu içeriden kesiyor mu (her veter hattında)
+                    let col = |g: &Grid, i: usize| -> Vec<V3> { (0..=ns).map(|j| g.pts[i * w + j]).collect() };
+                    // Hattın z yüksekliğindeki noktası
+                    let at_z = |c: &[V3], z: f64| -> V3 {
+                        let k = (0..ns - 1).find(|&k| z <= c[k + 1][2]).unwrap_or(ns - 1);
+                        add(c[k], scale(sub(c[k + 1], c[k]), (z - c[k][2]) / (c[k + 1][2] - c[k][2])))
+                    };
+                    let cols: Vec<Vec<V3>> = (0..=nc).map(|i| col(g, i)).collect();
+                    let flat = cols.iter().flatten().all(|q| q[1].abs() < 1e-9) && cols.iter().all(|c| c.windows(2).all(|v| v[1][2] > v[0][2]));
+                    let cut: Option<Vec<f64>> = if !flat { None } else {
+                        cols.iter()
+                            .map(|c| {
+                                let mut z = line_z(line, c[0][0]);
+                                for _ in 0..3 {
+                                    if !(z > c[0][2] && z < c[ns][2]) {
+                                        return None;
+                                    }
+                                    z = line_z(line, at_z(c, z)[0]);
+                                }
+                                (z > c[0][2] + 0.02 * height && z < c[ns][2] - 0.02 * height).then_some(z)
+                            })
+                            .collect()
+                    };
+                    let Some(cut) = cut else { continue };
+                    if !(at_z(&cols[nc], cut[nc])[0] > x0 && at_z(&cols[0], cut[0])[0] < x1) {
+                        continue; // yalnız iz kesiyor: çekirdek yeter
+                    }
+                    let miss = |j: usize| (0..=nc).map(|i| (cols[i][j][2] - cut[i]).abs()).sum::<f64>();
+                    let m = (1..ns).min_by(|&a, &b| miss(a).total_cmp(&miss(b))).unwrap_or(1);
+                    let mut s_new = vec![0.0; ns + 1];
+                    for (i, c) in cols.iter().enumerate() {
+                        let (zr, zm, zt) = (c[0][2], c[m][2], c[ns][2]);
+                        for j in 0..=ns {
+                            let z = if j <= m { zr + (c[j][2] - zr) / (zm - zr) * (cut[i] - zr) } else { zt - (zt - c[j][2]) / (zt - zm) * (zt - cut[i]) };
+                            let k = (0..ns - 1).find(|&k| z <= c[k + 1][2]).unwrap_or(ns - 1);
+                            let f = (z - c[k][2]) / (c[k + 1][2] - c[k][2]);
+                            s_new[j] += (g.s_local[k] + f * (g.s_local[k + 1] - g.s_local[k])) / (nc + 1) as f64;
+                            g.pts[i * w + j] = at_z(c, z);
+                        }
+                    }
+                    g.s_local = s_new;
+                    interior = true;
+                    snapped = true;
+                }
+                if snapped {
+                    joined.push((gi, hi));
                 }
             }
         }
@@ -303,9 +367,19 @@ impl Plane {
         }
         let np = ring.len();
         let mut a = vec![0.0; np * np];
+        let ns_all = surfaces.len();
+        let mut cored = vec![true; ns_all * ns_all];
+        for i in 0..ns_all {
+            cored[i * ns_all + i] = false;
+        }
+        for &(i, j) in &joined {
+            cored[i * ns_all + j] = false;
+            cored[j * ns_all + i] = false;
+        }
         for k in 0..np {
             for p in 0..np {
-                a[p * np + k] = dot(ring_velocity(&ring[k], te_flag[k], ctrl[p]), normal[p]);
+                let v = if cored[owner[k] * ns_all + owner[p]] { ring_velocity_core(&ring[k], te_flag[k], ctrl[p]) } else { ring_velocity(&ring[k], te_flag[k], ctrl[p]) };
+                a[p * np + k] = dot(v, normal[p]);
             }
         }
         let lu = Lu::factor(a, np)?;
@@ -317,7 +391,7 @@ impl Plane {
                 scale(t, 1.0 / norm(t).max(1e-300))
             })
             .collect();
-        Some(Plane { surfaces, reference, x_ref, ring, ctrl, normal, area, te_flag, owner, patches, lu, tangent, controls: vec![], weights: vec![], body: (0.0, 0.0) })
+        Some(Plane { surfaces, reference, x_ref, ring, ctrl, normal, area, te_flag, owner, patches, lu, tangent, controls: vec![], weights: vec![], body: (0.0, 0.0), cored })
     }
 
     /// Kumanda yüzeyi ekler. AVL'deki gibi geometri değişmez, menteşenin
@@ -393,10 +467,11 @@ impl Plane {
         let mut mom = [0.0; 3];
         let mut fside = 0.0;
         let mut dcp = vec![0.0; np];
-        let induced = |p: V3| -> V3 {
+        let induced = |p: V3, on: usize| -> V3 {
             let mut v = [0.0; 3];
             for k in 0..np {
-                v = add(v, scale(ring_velocity(&self.ring[k], self.te_flag[k], p), g[k]));
+                let u = if self.cored[self.owner[k] * ns_s + on] { ring_velocity_core(&self.ring[k], self.te_flag[k], p) } else { ring_velocity(&self.ring[k], self.te_flag[k], p) };
+                v = add(v, scale(u, g[k]));
             }
             v
         };
@@ -417,7 +492,7 @@ impl Plane {
                     surf_l[self.owner[k]] += dot(f, lift_dir);
                     surf_m[self.owner[k]] += cross(rr, f)[1];
                     // Yan-yön: simetri bozulmuşsa yakın alan (yerel toplam hız) kuvveti
-                    let fl = if lateral { scale(cross(add(v0, induced(mid)), l), gnet) } else { f };
+                    let fl = if lateral { scale(cross(add(v0, induced(mid, self.owner[k])), l), gnet) } else { f };
                     let mm = cross(rr, fl);
                     mom[0] += mm[0];
                     mom[2] += mm[2];
@@ -439,12 +514,16 @@ impl Plane {
             y: f64,
             z: f64,
             g: f64,
+            on: usize,
+            rc4: f64,
         }
         let mut legs = vec![];
         for pa in &self.patches {
             let gte = |j: isize| if j < 0 || j >= pa.ns as isize { 0.0 } else { g[pa.start + (pa.nc - 1) * pa.ns + j as usize] };
             for j in 0..=pa.ns {
-                legs.push(Leg { y: pa.te[j][1], z: pa.te[j][2], g: gte(j as isize - 1) - gte(j as isize) });
+                let gap = |a: V3, b: V3| (a[1] - b[1]).hypot(a[2] - b[2]);
+                let w = if j > 0 { gap(pa.te[j], pa.te[j - 1]) } else { 0.0 }.max(if j < pa.ns { gap(pa.te[j], pa.te[j + 1]) } else { 0.0 });
+                legs.push(Leg { y: pa.te[j][1], z: pa.te[j][2], g: gte(j as isize - 1) - gte(j as isize), on: self.owner[pa.start], rc4: (CORE * w).powi(4) });
             }
         }
         let mut cdi_num = 0.0;
@@ -464,7 +543,16 @@ impl Plane {
                 let f = if (s1 - s0).abs() > 1e-15 { (sm - s0) / (s1 - s0) } else { 0.5 };
                 let (py, pz) = (c0[1] + f * dy, c0[2] + f * dz);
                 let (mut vy, mut vz) = (0.0, 0.0);
+                let mut cross_w = 0.0;
                 for lg in &legs {
+                    // Başka yüzeyin izi: şerit boyunca ortalama (çekirdekli girdapta
+                    // tam integral). Aynı düzlemde farklı aralıklı izlerde tek
+                    // noktadaki değer CDi'yi ağa göre ±%20 oynatıyordu.
+                    if self.cored[lg.on * ns_s + self.owner[pa.start]] {
+                        let r4 = |c: V3| ((c[1] - lg.y).powi(2) + (c[2] - lg.z).powi(2)).powi(2) + lg.rc4;
+                        cross_w += lg.g / (8.0 * PI * len) * (r4(c1) / r4(c0)).ln();
+                        continue;
+                    }
                     let (ry, rz) = (py - lg.y, pz - lg.z);
                     let r2 = ry * ry + rz * rz;
                     if r2 < 1e-20 {
@@ -473,7 +561,7 @@ impl Plane {
                     vy += -lg.g * rz / (2.0 * PI * r2);
                     vz += lg.g * ry / (2.0 * PI * r2);
                 }
-                let w = -(vy * ny + vz * nz);
+                let w = -(vy * ny + vz * nz + cross_w);
                 let gj = g[pa.start + (pa.nc - 1) * pa.ns + j];
                 cdi_num += 0.5 * gj * w * len;
             }
@@ -495,7 +583,83 @@ impl Plane {
             surface_cm: surf_m.iter().map(|v| v / (q_s * r.mac)).collect(),
             dcp,
             strips,
+            gamma: g,
         }
+    }
+
+    /// Panel merkezinin kendi hücum kenarına uzaklığı [m]: levha
+    /// bağıntılarıyla yerel ısı taşınımı kestirimi için.
+    pub fn panel_run(&self) -> Vec<f64> {
+        let mut out = vec![0.0; self.ring.len()];
+        for pa in &self.patches {
+            for j in 0..pa.ns {
+                let mut run = 0.0;
+                for i in 0..pa.nc {
+                    let r = &self.ring[pa.start + i * pa.ns + j];
+                    let l = 0.5 * (norm(sub(r[3], r[0])) + norm(sub(r[2], r[1])));
+                    out[pa.start + i * pa.ns + j] = run + 0.5 * l;
+                    run += l;
+                }
+            }
+        }
+        out
+    }
+
+    /// Uçağın çevresinde akış çizgileri. Tohumlar ana kanadın hücum kenarının
+    /// önünde, açıklık boyunca, kanadın biraz üstünde ve altında. Girdap
+    /// çekirdeği: ana kanat veterinin %2'si (halkalara çok yaklaşan nokta için).
+    pub fn streamlines(&self, r: &PlaneResult, n: usize, beta_deg: f64) -> Vec<Vec<V3>> {
+        let (a, b) = (r.alpha_deg.to_radians(), beta_deg.to_radians());
+        let vinf = [a.cos() * b.cos(), -b.sin(), a.sin() * b.cos()];
+        let mac = self.reference.mac;
+        let core = 0.02 * mac;
+        let vel = |p: V3| -> V3 {
+            let mut v = vinf;
+            for (k, ring) in self.ring.iter().enumerate() {
+                v = add(v, scale(ring_velocity(ring, self.te_flag[k], p), r.gamma[k]));
+            }
+            // Çekirdek içindeki tekil değerleri sınırla
+            let d = sub(v, vinf);
+            let m = norm(d);
+            if m > 1.0 { add(vinf, scale(d, 1.0 / m)) } else { v }
+        };
+        let x_max = self.ring.iter().flatten().map(|q| q[0]).fold(f64::NEG_INFINITY, f64::max) + 1.5 * mac;
+        let wing = &self.patches[0];
+        let lead = |s: f64| -> V3 {
+            // Hücum kenarı noktası (açıklık kesri s ∈ [−1, 1])
+            let y = s * wing.semi;
+            let j = (0..wing.ns).min_by(|&p, &q| (0.5 * (wing.s_local[p] + wing.s_local[p + 1]) - y).abs().total_cmp(&(0.5 * (wing.s_local[q] + wing.s_local[q + 1]) - y).abs())).unwrap_or(0);
+            let c = &self.ring[wing.start + j];
+            let (y0, y1) = (wing.s_local[j], wing.s_local[j + 1]);
+            let t = ((y - y0) / (y1 - y0)).clamp(-2.0, 3.0);
+            add(c[0], scale(sub(c[1], c[0]), t))
+        };
+        let h = 0.12 * mac;
+        let half = n.clamp(2, 60);
+        let mut out = vec![];
+        for side in [1.0, -1.0] {
+            for k in 0..half {
+                let s = 1.03 * (2.0 * (k as f64 + 0.5) / half as f64 - 1.0);
+                let l = lead(s);
+                let mut p = [l[0] - 0.6 * mac, l[1], l[2] - 0.6 * mac * a.tan() + side * (0.05 * mac + core)];
+                let mut line = vec![p];
+                for _ in 0..400 {
+                    let v1 = vel(p);
+                    let m = add(p, scale(v1, 0.5 * h / norm(v1).max(1e-6)));
+                    let v2 = vel(m);
+                    p = add(p, scale(v2, h / norm(v2).max(1e-6)));
+                    if !p.iter().all(|c| c.is_finite()) {
+                        break;
+                    }
+                    line.push(p);
+                    if p[0] > x_max {
+                        break;
+                    }
+                }
+                out.push(line);
+            }
+        }
+        out
     }
 
     /// Profil sürüklemesi (ana kanat alanına göre) ve yerel Cl max'ı aşan
@@ -508,16 +672,36 @@ impl Plane {
             let t = &sets[q.surface];
             let c = super::polars::mix(t[st.seg].at_cl(re, q.cl), t[st.seg + 1].at_cl(re, q.cl), st.f);
             d += c.cd * q.chord * q.width;
-            stalled += (q.cl > c.cl_max) as usize;
+            stalled += (q.cl > c.cl_max || q.cl < c.cl_min) as usize;
         }
         (d / self.reference.area, stalled)
     }
 
     /// Kritik kesit yöntemiyle kanat CL_max: ana kanatta ilk şeridin yerel
-    /// Cl_max'a ulaştığı uçak CL'si (α −2…25° arasında ikiye bölme).
-    pub fn cl_max_critical(&self, sets: &[super::polars::PolarSet], speed: f64, nu: f64) -> Option<(f64, f64)> {
+    /// Cl_max'a ulaştığı uçak CL'si (α −10…25° arasında ikiye bölme).
+    /// `elevator` verilirse her α'da Cm = 0 yapan sapmayla (en çok ±35°):
+    /// kuyruğun denge yükü CL_max'ı değiştirir.
+    pub fn cl_max_critical(&self, sets: &[super::polars::PolarSet], speed: f64, nu: f64, elevator: Option<usize>) -> Option<(f64, f64)> {
         let stalled = |al: f64| {
-            let r = self.solve(al, 0.0);
+            let mut r = self.solve(al, 0.0);
+            if let Some(k) = elevator {
+                let at = |d: f64| {
+                    let mut v = vec![0.0; self.controls.len()];
+                    v[k] = d;
+                    self.solve_state(&State { alpha_deg: al, deflections: v, ..Default::default() })
+                };
+                // Cm sapmayla neredeyse doğrusal: iki kiriş adımı yeter
+                let (mut d0, mut c0, mut d1) = (0.0, r.cm, 5.0);
+                for _ in 0..2 {
+                    let c1 = at(d1).cm;
+                    if (c1 - c0).abs() < 1e-12 {
+                        break;
+                    }
+                    let d2 = (d1 - c1 * (d1 - d0) / (c1 - c0)).clamp(-35.0, 35.0);
+                    (d0, c0, d1) = (d1, c1, d2);
+                }
+                r = at(d1);
+            }
             let over = r.strips.iter().filter(|q| q.surface == 0).any(|q| {
                 let st = self.surfaces[0].wing.station(q.s);
                 let re = (speed * q.chord / nu).max(1.0);
@@ -526,7 +710,7 @@ impl Plane {
             });
             (over, r.cl)
         };
-        let (mut a, mut b) = (-2.0, 25.0);
+        let (mut a, mut b) = (-10.0, 25.0);
         if stalled(a).0 || !stalled(b).0 {
             return None;
         }
@@ -631,5 +815,28 @@ mod tests {
         let (s0, s1) = (wing_only.stability(2.0), full.stability(2.0));
         assert!(s1.x_np > s0.x_np + 0.1 * full.reference.mac, "{} {}", s0.x_np, s1.x_np);
         assert!(s1.cm_alpha < 0.0 && s1.cn_beta > 0.0 && s1.cy_beta < 0.0, "{s1:?}");
+    }
+
+    /// Kaldıran kanadın ardında: uçlarda girdap sarımı (sağ uçta dıştan yukarı,
+    /// içte aşağı), ortada aşağı yıkama.
+    #[test]
+    fn streamlines_show_downwash_and_tip_vortex() {
+        let pl = Plane::new(vec![Surface { name: "w".into(), kind: Kind::Symmetric, wing: rect(1.0, 0.25), pos: [0.0; 3], incidence_deg: 0.0 }], 6, 12).unwrap();
+        let r = pl.solve(6.0, 0.0);
+        let l = pl.streamlines(&r, 8, 0.0);
+        assert_eq!(l.len(), 16);
+        let slope = |q: &Vec<V3>| {
+            let n = q.len();
+            (q[n - 1][2] - q[n - 6][2]) / (q[n - 1][0] - q[n - 6][0])
+        };
+        // Orta çizgiler serbest akıma göre aşağı sapar
+        assert!(slope(&l[3]) < 6f64.to_radians().tan() - 0.01, "{}", slope(&l[3]));
+        // Uçta: üstteki çizgi içeri, alttaki dışarı kayar
+        let (up, lo) = (&l[7], &l[15]);
+        // Firar kenarı hizasında (x = c) açıklık yönü kayma
+        let at = |q: &Vec<V3>| q.iter().find(|p| p[0] > 0.25).unwrap()[1] - q[0][1];
+        assert!(at(up) < 0.0 && at(lo) > 0.0, "{} {}", at(up), at(lo));
+        let run = pl.panel_run();
+        assert!(run[0] < run[pl.patches[0].ns] && run.iter().all(|v| *v > 0.0 && *v < 0.3));
     }
 }

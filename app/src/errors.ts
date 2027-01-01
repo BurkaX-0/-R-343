@@ -1,0 +1,134 @@
+// Çekirdekten gelen İngilizce iletileri arayüz diline çevirir. "@anahtar"
+// biçimindekiler arayüzün kendi metinleridir. Tanınmayan ileti olduğu gibi kalır.
+import { Strings } from "./i18n";
+
+const NAMES: Record<string, string> = {
+  "CL max": "CL max",
+  CD0: "CD0",
+  "ESC current [A]": "ESC akımı [A]",
+  "ESC resistance [mΩ]": "ESC direnci [mΩ]",
+  "avionics power [W]": "Aviyonik gücü [W]",
+  "bank angle": "Yatış açısı [°]",
+  "battery reserve": "Batarya yedeği (oran)",
+  "battery temperature": "Batarya sıcaklığı [°C]",
+  "blade width factor": "Pala genişlik çarpanı",
+  "calibration power": "Test noktası gücü [W]",
+  "calibration rpm": "Test noktası devri [dev/dak]",
+  "calibration thrust": "Test noktası itkisi [N]",
+  "cell capacity [Ah]": "Hücre kapasitesi [Ah]",
+  "cell resistance [mΩ]": "Hücre direnci [mΩ]",
+  diameter: "Pervane çapı [in]",
+  "discharge rating [C]": "Sürekli deşarj [C]",
+  "drag area [m²]": "Sürükleme alanı [m²]",
+  "gear ratio": "Dişli oranı",
+  headwind: "Karşı rüzgâr [m/s]",
+  "height [m]": "Yükseklik [m]",
+  "motor Kv": "Motor Kv",
+  "motor current limit [A]": "Motor akım sınırı [A]",
+  "motor mass [g]": "Motor kütlesi [g]",
+  "motor resistance [mΩ]": "Sargı direnci [mΩ]",
+  "negative load factor": "Yük sınırı −",
+  "positive load factor": "Yük sınırı +",
+  "no-load current [A]": "Boşta akım [A]",
+  "no-load voltage [V]": "Boşta gerilim [V]",
+  "phase speed [m/s]": "Faz hızı [m/s]",
+  "phase time [s]": "Faz süresi [s]",
+  "vertical speed [m/s]": "Dikey hız [m/s]",
+  "propeller diameter [in]": "Pervane çapı [in]",
+  "propeller pitch [in]": "Pervane hatvesi [in]",
+  "rolling friction": "Yuvarlanma sürtünmesi",
+  "rotor spacing/diameter": "Rotor aralığı / çap",
+  rpm: "Devir [dev/dak]",
+  "span efficiency e": "Oswald verimi e",
+  speed: "Hız [m/s]",
+  "speed range": "Hız aralığı [m/s]",
+  "stopped rotor drag area": "Duran rotorların sürükleme alanı [m²]",
+  "take-off mass [kg]": "Kalkış kütlesi [kg]",
+  "wing area [m²]": "Kanat alanı [m²]",
+  "wing span [m]": "Kanat açıklığı [m]",
+  "minimum thrust/weight": "En az T/W",
+  "ground CL": "Yerdeki CL",
+  "hand launch speed": "Elle atış hızı [m/s]",
+  "gust speed": "Hamle (gust) hızı [m/s]",
+  altitude: "İrtifa",
+  "altitude or temperature": "İrtifa ya da sıcaklık",
+  "dihedral or twist": "Dihedral ya da burulma",
+  "surface position or incidence": "Yüzey konumu ya da montaj açısı",
+  sideslip: "Yan kayma",
+  scale: "Kalınlık ya da kamber",
+};
+
+const LIST: [RegExp, string][] = [
+  [/^pitch\/diameter must/, "Hatve/çap oranı en çok 2 olabilir."],
+  [/^blade count must/, "Pala sayısı 1 ile 8 arası olmalı."],
+  [/^motor count must/, "Motor sayısı 1 ile 32 arası olmalı."],
+  [/^cells in series/, "Seri hücre 1–60, paralel hücre 1–100 olmalı."],
+  [/^blade geometry needs/, "Pala geometrisi en az 3 satır ister: r/R  c/R  β°."],
+  [/^performance table needs/, "Performans tablosu en az 3 satır ister: J  CT  CP."],
+  [/^the static test point/, "Durağan test noktası bu palayla elde edilemiyor; devir, itki ve ölçüyü denetleyin."],
+  [/^a coaxial layout/, "Eş eksenli dizilim için rotor sayısı çift olmalı."],
+  [/^drag polar needs/, "Sürükleme poları, tutunma kaybından önce en az 3 geçerli nokta ister."],
+  [/^the viscous solution did not converge/, "Viskoz çözüm bu açıda yakınsamadı."],
+  [/^Reynolds number below 1000/, "Reynolds sayısı 1000'in altında: veteri ya da hızı artırın."],
+  [/^chord must be 0/, "Veter 0–100 m, hız 0–250 m/s arasında olmalı."],
+  [/^angle of attack out of range/, "Hücum açısı ±30° içinde olmalı."],
+  [/^the battery cannot supply/, "Batarya tam gazda bu motor ve pervaneyi besleyemiyor."],
+  [/^largest diameter is below/, "En büyük pervane en küçüğünden küçük."],
+  [/^1 to 60 mission phases/, "Görev 1 ile 60 arası faz içerebilir."],
+  [/^climb rate must be below/, "Dikey hız uçuş hızından küçük olmalı."],
+  [/^flap deflection/, "Flap açısı ±45° içinde olmalı."],
+  [/^chord must be positive/, "Veter pozitif olmalı."],
+  [/^too many panels/, "Panel sayısı çok yüksek; veter ya da açıklık panellerini azaltın."],
+  [/^too many (sections|points)/, "Bölüm, nokta ya da açı sayısı çok yüksek."],
+  [/^singular/, "Geometri çözülemiyor: çakışan yüzey ya da nokta olabilir."],
+  [/^control surface out of range/, "Kumanda yüzeyi sınır dışında: menteşe 0,05–0,98, açıklık 0–1, sapma ±40°."],
+  [/^(profile drag|viscous analysis) needs an airfoil/, "Profil sürüklemesi için her bölüme bir profil girin."],
+  [/^extra drag area/, "Ek sürükleme alanı negatif olamaz; girişim %0–100 olmalı."],
+  [/^fuselage length/, "Gövde ölçüleri pozitif, uzunluk en büyük ölçü olmalı."],
+  [/^moments of inertia/, "Atalet momentleri pozitif olmalı."],
+  [/^ground height/, "Yerden yükseklik pozitif olmalı."],
+  [/^too few points/, "Dosyada yeterli koordinat yok."],
+  [/^consecutive duplicate/, "Koordinatlarda art arda aynı nokta var."],
+  [/^parse error: NACA/, "NACA tanımı 4 ya da 5 rakam olmalı (ör. 2412, 23012)."],
+  [/^parse error: hinge/, "Menteşe x/c 0,05 ile 0,98 arasında olmalı."],
+  [/^parse error/, "Dosya profil koordinatı olarak okunamadı."],
+  [/^unsupported: .*reflexed/, "Refleks kamberli 5 haneli NACA profilleri desteklenmiyor."],
+  [/^(Failed to fetch|NetworkError)/, "Hesap sunucusuna ulaşılamıyor."],
+];
+const LIST_EN: [RegExp, string][] = [
+  [/^parse error: NACA/, "Enter 4 or 5 digits for the NACA designation (for example 2412 or 23012)."],
+  [/^parse error: hinge/, "Hinge x/c must be between 0.05 and 0.98."],
+  [/^parse error/, "The file could not be read as airfoil coordinates."],
+  [/^too few points/, "The file does not contain enough coordinates."],
+  [/^singular/, "The geometry cannot be solved: surfaces or points may overlap."],
+];
+const WING: Record<string, [string, string]> = {
+  TooFewSections: ["at least two sections are needed.", "en az iki bölüm gerekir."],
+  NotIncreasing: ["y must increase from root to tip.", "y kökten uca doğru artmalı."],
+  RootNotAtZero: ["the first section must be at y = 0.", "ilk bölüm y = 0'da olmalı."],
+  BadChord: ["chords must be positive.", "veterler pozitif olmalı."],
+};
+
+export function apiError(t: Strings, raw: string, tr = document.documentElement.lang === "tr"): string {
+  const m = raw.replace(/^Error: /, "");
+  if (m.startsWith("@")) return (t as unknown as Record<string, string>)[m.slice(1)] ?? m;
+  const wing = /^invalid (?:wing|surface (.+?)): (\w+)/.exec(m);
+  if (wing && WING[wing[2]]) {
+    const s = wing[1] === "htail" ? t.surfHtail : wing[1] === "fin" ? t.surfFin : t.navWing;
+    return `${s}: ${WING[wing[2]][tr ? 1 : 0]}`;
+  }
+  const lib = /^airfoil not in library: (.*)$/.exec(m);
+  if (lib) return t.notInLibrary(lib[1]);
+  const pol = /^no converged polar points for airfoil (?:naca:|lib:)?(.*)$/.exec(m);
+  if (pol) return t.noPolarFor(pol[1]);
+  for (const [re, text] of tr ? LIST : LIST_EN) if (re.test(m)) return text;
+  if (tr) {
+    const r = /^(.+?) out of range(?: \((.+)\))?(?:: (.+))?$/.exec(m);
+    if (r) {
+      const name = NAMES[r[1]] ?? (/^Mach/.test(r[1]) ? "Mach sayısı" : /^Reynolds/.test(r[1]) ? "Reynolds sayısı" : r[1]);
+      const val = r[3] && r[3] !== "NaN" ? ` (${r[3].replace("-", "−")})` : "";
+      return `${name} sınır dışında${val}${r[2] ? `; ${r[2]} arası olmalı` : ""}.`;
+    }
+  }
+  return m.charAt(0).toUpperCase() + m.slice(1);
+}

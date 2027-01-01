@@ -1,5 +1,6 @@
-import { render } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { Component, ComponentChildren, render } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { settled } from "./api";
 import "./styles.css";
 import { FixedWing, Multirotor, Vtol } from "./drawings";
 import { Lang, STRINGS, Strings, loadLang, saveLang } from "./i18n";
@@ -38,7 +39,7 @@ const VEHICLES: { id: Vehicle; name: Key; desc: Key; Drawing: () => preact.JSX.E
 // Logo: Γ (sirkülasyon) çizilir, çünkü arayüz fontunda Yunan harfi yok.
 function Logo() {
   return (
-    <svg viewBox="0 0 236 64" role="img" aria-label="ΓR-343">
+    <svg viewBox="0 0 246 64" role="img" aria-label="ΓR-343">
       <path d="M4 6h34v9H14v43H4z" fill="var(--ink)" />
       <text x="44" y="58" fill="var(--ink)" font-size="70" font-weight="700" font-family="var(--font)" letter-spacing="-1">
         R-343
@@ -49,6 +50,11 @@ function Logo() {
 
 function Start({ t, lang }: { t: Strings; lang: Lang }) {
   const [list, setList] = useState<Recent[]>(recents);
+  const freshName = (base: string) => {
+    let i = 1;
+    while (list.some((r) => r.name === `${base} ${i}`)) i++;
+    return `${base} ${i}`;
+  };
   const [error, setError] = useState(false);
   const open = async (e: Event) => {
     const input = e.currentTarget as HTMLInputElement;
@@ -66,7 +72,7 @@ function Start({ t, lang }: { t: Strings; lang: Lang }) {
       <h2>{t.whatDesigning}</h2>
       <div class="vehicles">
         {VEHICLES.map(({ id, name, desc, Drawing }) => (
-          <button class="vehicle" key={id} onClick={() => newProject(id, `${t[name]} ${list.filter((r) => r.vehicle === id).length + 1}`)}>
+          <button class="vehicle" key={id} onClick={() => newProject(id, freshName(t[name]))}>
             <Drawing />
             <strong>{t[name]}</strong>
             <span>{t[desc]}</span>
@@ -103,7 +109,11 @@ function Start({ t, lang }: { t: Strings; lang: Lang }) {
           {t.openProject}
           <input type="file" accept=".gr343,.json" onChange={open} />
         </label>
-        {error && <p class="error">{t.projectInvalid}</p>}
+        {error && (
+          <p class="error" role="alert">
+            {t.projectInvalid}
+          </p>
+        )}
       </section>
     </div>
   );
@@ -123,6 +133,19 @@ function ModuleShell({ t }: { t: Strings }) {
   const [wingRows, setWingRows] = useField<Row[]>("wing.rows", DEFAULT_ROWS);
   // Sekme ilk açılışta bağlanır, sonra gizlenerek durumu korunur
   const [seen, setSeen] = useState<Key[]>([tabs[0]]);
+  // Yazdırmadan önce açılmış bütün sekmeler güncel girdilerle yeniden çözülür
+  const [printing, setPrinting] = useState(false);
+  const print = async () => {
+    setPrinting(true);
+    try {
+      await settled();
+      await printPage();
+    } finally {
+      setPrinting(false);
+    }
+  };
+  const printRef = useRef(print);
+  printRef.current = print;
   const go = (k: Key) => {
     setActive(k);
     setSeen((s) => (s.includes(k) ? s : [...s, k]));
@@ -132,6 +155,7 @@ function ModuleShell({ t }: { t: Strings }) {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === "s") void saveProject();
+      else if (k === "p") void printRef.current();
       else if (k === "z" && !e.shiftKey) undo();
       else if (k === "y" || (k === "z" && e.shiftKey)) redo();
       else return;
@@ -141,22 +165,23 @@ function ModuleShell({ t }: { t: Strings }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const panel = (k: Key) => {
+    const on = printing || active === k;
     switch (k) {
       case "airfoil":
-        return <AirfoilWorkspace t={t} />;
+        return <AirfoilWorkspace t={t} active={on} />;
       case "navWing":
-        return <WingWorkspace t={t} rows={wingRows} setRows={setWingRows} />;
+        return <WingWorkspace t={t} active={on} rows={wingRows} setRows={setWingRows} />;
       case "navPlane":
-        return <PlaneWorkspace t={t} wingRows={wingRows} onWingRows={setWingRows} active={active === k} />;
+        return <PlaneWorkspace t={t} wingRows={wingRows} onWingRows={setWingRows} active={on} />;
       case "navPropulsion":
-        return <PropulsionWorkspace t={t} active={active === k} />;
+        return <PropulsionWorkspace t={t} active={on} />;
       case "navPerformance":
-        return <PerformanceWorkspace t={t} active={active === k} />;
+        return <PerformanceWorkspace t={t} active={on} />;
       case "navMultirotor":
       case "navLift":
-        return <MultirotorWorkspace t={t} vtol={vehicle === "vtol"} active={active === k} />;
+        return <MultirotorWorkspace t={t} vtol={vehicle === "vtol"} active={on} />;
       case "navMission":
-        return <MissionWorkspace t={t} vtol={vehicle === "vtol"} active={active === k} />;
+        return <MissionWorkspace t={t} vtol={vehicle === "vtol"} active={on} />;
     }
     return null;
   };
@@ -179,7 +204,9 @@ function ModuleShell({ t }: { t: Strings }) {
         <button disabled={!canRedo} onClick={redo}>
           {t.redo}
         </button>
-        <button onClick={printPage}>{t.printReport}</button>
+        <button title={t.printHint} disabled={printing} onClick={() => void print()}>
+          {printing ? t.printing : t.printReport}
+        </button>
         <button onClick={() => void saveProject()}>
           {t.saveProject}
           {meta!.dirty ? " *" : ""}
@@ -203,10 +230,41 @@ function ModuleShell({ t }: { t: Strings }) {
   );
 }
 
+/** Beklenmeyen bir çizim hatası boş pencere bırakmasın */
+class Guard extends Component<{ t: Strings; children: ComponentChildren }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(e: unknown) {
+    console.error(e);
+  }
+  render() {
+    const { t, children } = this.props;
+    if (!this.state.failed) return children;
+    return (
+      <div class="start">
+        <p class="error" role="alert">
+          {t.crashed}
+        </p>
+        <button class="plain" onClick={closeProject}>
+          {t.backToStart}
+        </button>
+      </div>
+    );
+  }
+}
+
 function Settings({ t, lang, setLang, onClose }: { t: Strings; lang: Lang; setLang: (l: Lang) => void; onClose: () => void }) {
   const [units, setUnits] = useUnits();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.querySelector("select")?.focus();
+    const back = document.querySelector<HTMLElement>(".status-btn");
+    return () => back?.focus();
+  }, []);
   return (
-    <div class="settings" role="dialog" aria-label={t.settings}>
+    <div class="settings" ref={box} role="dialog" aria-label={t.settings} onKeyDown={(e) => e.key === "Escape" && onClose()}>
       <h2>{t.settings}</h2>
       <label>
         {t.language}
@@ -244,12 +302,18 @@ function App() {
   };
   return (
     <div class="frame">
-      {meta ? <ModuleShell key={meta.id} t={t} /> : <Start t={t} lang={lang} />}
+      {meta ? (
+        <Guard key={meta.id} t={t}>
+          <ModuleShell t={t} />
+        </Guard>
+      ) : (
+        <Start t={t} lang={lang} />
+      )}
       {showSettings && <Settings t={t} lang={lang} setLang={setLang} onClose={() => setShowSettings(false)} />}
       <footer class="status">
         <span>{units === "us" ? t.unitsUs : t.unitsSi}</span>
         <span>{t.atmosphere}</span>
-        <button class="status-btn" onClick={() => setShowSettings((s) => !s)}>{t.settings}</button>
+        <button class="status-btn" aria-expanded={showSettings} onClick={() => setShowSettings((s) => !s)}>{t.settings}</button>
         <span>ΓR-343 {__APP_VERSION__}</span>
       </footer>
     </div>

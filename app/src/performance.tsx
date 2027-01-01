@@ -5,10 +5,9 @@ import { fieldValue, useDocVersion, useField } from "./project";
 import { Plot } from "./plot";
 import { Num, useQ } from "./unitsys";
 import { saveText } from "./files";
-import { parseNum } from "./wing";
 import { PlaneResult, planeRequest } from "./plane";
 import { useSolve } from "./useSolve";
-import { BatteryInfo, batteryArgs, clock, driveArgs, envArgs, EnvInputs, grams, n, OpPoint, Warnings } from "./drive";
+import { BatteryInfo, batteryArgs, clock, driveArgs, envArgs, EnvInputs, grams, n, need, OpPoint, Warnings } from "./drive";
 
 interface Pair {
   v: number;
@@ -36,11 +35,6 @@ interface PerfRes {
   wingLoading: number;
 }
 
-const need = (s: string) => {
-  const v = parseNum(s);
-  if (!Number.isFinite(v)) throw new Error("number");
-  return v;
-};
 export const DEFAULT_AERO = { source: "aircraft", area: "0.4", span: "1.8", cd0: "0.03", e: "0.8", clMax: "" };
 export interface Aero {
   mass: number;
@@ -52,21 +46,25 @@ export interface Aero {
   e?: number;
   clAlpha: number;
 }
-let memo: { key: string; res: PlaneResult } | null = null;
-export const lastPlane = () => memo?.res ?? null;
+// Performans ve Görev aynı uçağı çözer: süren istek de paylaşılır
+let memo: { key: string; res: Promise<PlaneResult> } | null = null;
 
 /** Uçak sekmesindeki geometriden (viskoz polarla) ya da elle girilen değerlerden */
-export async function aeroArgs(t: Strings): Promise<Aero> {
+export async function aeroArgs(): Promise<Aero> {
   const a = fieldValue("perf.aero", DEFAULT_AERO);
   const mass = need(fieldValue("plane.massText", "1.5"));
   if (a.source === "manual") {
     return { mass, area: need(a.area), span: need(a.span), clMax: need(a.clMax || "1.2"), cd0: need(a.cd0), e: need(a.e), clAlpha: 4.8 };
   }
   const alphas = Array.from({ length: 19 }, (_, i) => i - 4);
-  const req = { ...planeRequest(t), viscous: true, beta: 0, altitude: envArgs().altitude, alphas, mass: undefined };
+  const req = { ...planeRequest(), viscous: true, flowLines: 0, spanAlpha: 0, beta: 0, altitude: envArgs().altitude, alphas, mass: undefined };
   const key = JSON.stringify(req);
-  if (memo?.key !== key) memo = { key, res: await call<PlaneResult>("plane_solve", req) };
-  const r = memo.res;
+  if (memo?.key !== key) {
+    const own = { key, res: call<PlaneResult>("plane_solve", req) };
+    own.res.catch(() => memo === own && (memo = null));
+    memo = own;
+  }
+  const r = await memo.res;
   const clMax = a.clMax.trim() ? need(a.clMax) : (r.clMax?.cl ?? 1.2);
   const polar = r.points.filter((p) => p.cd != null && p.cl <= clMax * 1.02 && p.cl > -0.3).map((p) => [p.cl, p.cd as number] as [number, number]);
   return { mass, area: r.reference.area, span: r.reference.span, clMax, polar, clAlpha: r.stability.clAlpha };
@@ -108,12 +106,12 @@ export function PerformanceWorkspace({ t, active }: { t: Strings; active: boolea
   const ver = useDocVersion();
   const q = useQ();
   const [o, setO] = useField("perf.opts", DEF);
-  const { res, error, busy } = useSolve<PerfRes>(
+  const { res, error, stale, busy } = useSolve<PerfRes>(
+    t,
     "performance",
-    async () => ({ aircraft: await aeroArgs(t), drive: driveArgs("fwd"), battery: batteryArgs(), env: envArgs(), mu: need(o.mu), headwind: need(o.head), handLaunch: o.hand.trim() ? need(o.hand) : 0, nPos: need(o.nPos), nNeg: need(o.nNeg), gust: need(o.gust), bank: need(o.bank) }),
+    async () => ({ aircraft: await aeroArgs(), drive: driveArgs("fwd"), battery: batteryArgs(), env: envArgs(), mu: need(o.mu), headwind: need(o.head), handLaunch: o.hand.trim() ? need(o.hand) : 0, nPos: need(o.nPos), nNeg: need(o.nNeg), gust: need(o.gust), bank: need(o.bank) }),
     [ver],
     active,
-    t.invalidNumbers,
   );
   const p = res?.points ?? [];
   const V = p.map((x) => q.v("speed", x.v));
@@ -155,8 +153,12 @@ export function PerformanceWorkspace({ t, active }: { t: Strings; active: boolea
           <p class="note">{t.perfNote}</p>
         </section>
       </aside>
-      <div class="plots">
-        {error && <p class="error">{error}</p>}
+      <div class={stale ? "plots stale" : "plots"}>
+        {error && (
+          <p class="error" role="alert">
+            {error} {stale && t.staleResults}
+          </p>
+        )}
         {busy && <p class="note">{t.computingPolars}</p>}
         {res && (
           <>
@@ -166,7 +168,7 @@ export function PerformanceWorkspace({ t, active }: { t: Strings; active: boolea
               <dt>{t.maxSpeed}</dt>
               <dd>{q.f("speed", res.vMax, 1)}</dd>
               <dt>{t.maxClimb}</dt>
-              <dd>{q.f("speed", res.bestClimb?.value, 1)}</dd>
+              <dd>{q.f("climb", res.bestClimb?.value, q.u("climb") === "m/s" ? 1 : 0)}</dd>
               <dt>{t.longestTime}</dt>
               <dd>{clock(res.bestTime?.value)}</dd>
             </dl>
@@ -185,18 +187,20 @@ export function PerformanceWorkspace({ t, active }: { t: Strings; active: boolea
                 <dd>
                   {n(res.ldMax.value, 1)}, {q.f("speed", res.ldMax.v, 1)}
                 </dd>
-                <dt>{t.ceiling}</dt>
+                <dt>
+                  {t.ceiling} {q.f("climb", 0.5, q.u("climb") === "m/s" ? 1 : 0)}
+                </dt>
                 <dd>{res.ceiling != null && res.ceiling >= 10999 ? `> ${q.f("alt", 11000, 0)}` : q.f("alt", res.ceiling, 0)}</dd>
               </dl>
               <dl class="readout">
                 <dt>{t.staticThrust}</dt>
                 <dd>
-                  {n(grams(res.staticThrust), 0)} g (T/W {n(res.tw, 2)})
+                  {q.f("gram", grams(res.staticThrust), 0)} (T/W {n(res.tw, 2)})
                 </dd>
                 <dt>{t.groundRoll}</dt>
                 <dd>{res.takeoff ? `${q.f("alt", res.takeoff.distance, 1)}, ${n(res.takeoff.time, 1)} s` : t.noTakeoff}</dd>
                 <dt>{t.wingLoading}</dt>
-                <dd>{n(res.wingLoading * 10, 0)} g/dm²</dd>
+                <dd>{q.f("wingload", res.wingLoading * 10, q.u("wingload") === "g/dm²" ? 0 : 1)}</dd>
                 <dt>
                   {t.turnRadius} ({n(res.turn.n, 2)} g)
                 </dt>
@@ -208,7 +212,7 @@ export function PerformanceWorkspace({ t, active }: { t: Strings; active: boolea
             {res.handLaunch && <p class={res.handLaunch.ok ? "note" : "error"}>{(res.handLaunch.ok ? t.handOk : t.handBad).replace("{v}", q.f("speed", res.handLaunch.vNeeded, 1))}</p>}
             <div class="grid2">
               <Plot title={t.thrustDrag} height={250} xLabel={xl} yLabel={`[${q.u("force")}]`} series={[{ x: V, y: p.map((x) => q.v("force", x.drag)), label: t.dragForce }, { x: V, y: p.map((x) => q.v("force", x.tMax)), color: "var(--test)", label: t.maxThrust }]} />
-              <Plot title={t.climbVsSpeed} height={250} xLabel={xl} yLabel={`[${q.u("speed")}]`} series={[{ x: V, y: p.map((x) => q.v("speed", x.climb)) }]} />
+              <Plot title={t.climbVsSpeed} height={250} xLabel={xl} yLabel={`[${q.u("climb")}]`} series={[{ x: V, y: p.map((x) => q.v("climb", x.climb)) }]} />
               <Plot title={t.powerVsSpeed} height={250} xLabel={xl} yLabel="P [W]" series={[{ x: V, y: p.map((x) => x.power ?? NaN) }]} />
               <Plot title={t.timeVsSpeed} height={250} xLabel={xl} yLabel="t [min]" series={[{ x: V, y: p.map((x) => (x.time ?? NaN) / 60) }]} />
               <Plot title={t.rangeVsSpeed} height={250} xLabel={xl} yLabel={`R [${q.u("dist")}]`} series={[{ x: V, y: p.map((x) => q.v("dist", (x.range ?? NaN) / 1000)) }]} />

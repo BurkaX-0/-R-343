@@ -88,7 +88,7 @@ fn wing_power(ac: &Aircraft, pw: &Power, v: f64, rate: f64, air: &Air, soc: f64)
         return Some(pw.avionics_w);
     }
     let n = pw.drive.count as f64;
-    pw.drive.with_heat(v, pw.ambient_c, air, |t| pw.drive.at_thrust(v, need / n, air, &pw.battery, soc, t, pw.avionics_w)).map(|o| o.0.p_batt * n + pw.avionics_w)
+    pw.drive.at_thrust(v, need / n, pw.ambient_c, air, &pw.battery, soc, pw.avionics_w).map(|o| o.0.p_batt * n + pw.avionics_w)
 }
 
 pub fn fly(veh: &Vehicle, bat: &Battery, phases: &[Phase], air: &Air, start_soc: f64) -> Vec<PhaseResult> {
@@ -127,7 +127,7 @@ pub fn fly(veh: &Vehicle, bat: &Battery, phases: &[Phase], air: &Air, start_soc:
                 None => run.r.status = "thrust",
                 // Tırmanışta momentum kuramıyla ek güç, alçalışta askı gücü
                 Some(c) => hold(&mut run, time, 0.0, &|soc| {
-                    let (o, ..) = c.rotor_state(c.mass * G, 0.0, 0.0, air, soc, 0.0).ok_or("battery")?;
+                    let (o, ..) = c.rotor_state(c.mass * G, 0.0, 0.0, air, soc, c.avionics_w).ok_or("battery")?;
                     if o.throttle > 1.0 {
                         return Err("thrust");
                     }
@@ -175,6 +175,8 @@ fn transition(run: &mut Run, veh: &Vehicle, ac: &Aircraft, c: &Copter, air: &Air
     let mut v = if out { 0.0 } else { v_tr };
     let nf = veh.fwd.drive.count as f64;
     let nl = c.drive.count as f64;
+    // İki sistem aynı bataryayı çeker: gerilim düşümü toplam güçle hesaplanır
+    let mut p_fwd = 0.0;
     for k in 0.. {
         let done = if out { v >= v_tr } else { v <= 0.5 };
         if done {
@@ -189,7 +191,7 @@ fn transition(run: &mut Run, veh: &Vehicle, ac: &Aircraft, c: &Copter, air: &Air
         let cl = if q > 0.0 { lw / (q * ac.area) } else { 0.0 };
         let drag = q * (ac.area * ac.polar.cd(cl) + ac.cda_extra) + 0.02 * (w - lw) * (v / v_tr);
         // Rotorlar
-        let Some((o, ..)) = c.rotor_state((w - lw).max(0.02 * w), 0.0, v, air, run.soc.max(0.0), 0.0) else {
+        let Some((o, ..)) = c.rotor_state((w - lw).max(0.02 * w), 0.0, v, air, run.soc.max(0.0), c.avionics_w + p_fwd) else {
             run.r.status = "battery";
             return;
         };
@@ -200,11 +202,13 @@ fn transition(run: &mut Run, veh: &Vehicle, ac: &Aircraft, c: &Copter, air: &Air
         let mut p = o.p_batt * nl + c.avionics_w;
         let mut a = -drag / ac.mass;
         if out {
-            let Some((f, _)) = veh.fwd.full(v, air, run.soc.max(0.0)) else {
+            let d = &veh.fwd.drive;
+            let Some((f, _)) = d.with_heat(v, veh.fwd.ambient_c, air, |t| d.at_throttle(v, 1.0, air, run.bat, run.soc.max(0.0), t, p)) else {
                 run.r.status = "battery";
                 return;
             };
-            p += f.p_batt * nf;
+            p_fwd = f.p_batt * nf;
+            p += p_fwd;
             a += f.prop.thrust * nf / ac.mass;
             if a < 0.05 {
                 run.r.status = "no_transition";
@@ -277,5 +281,39 @@ mod tests {
         // Seyirde pervane itkisi = sürükleme
         let c = pts.iter().find_map(|p| p.cruise.map(|c| (c.0.prop.thrust, p.drag))).unwrap();
         assert!((c.0 / c.1 - 1.0).abs() < 1e-6);
+    }
+
+    /// V_stall yakınında itki yetmeyip daha hızlıda yetiyorsa zarfın tamamı bulunur
+    #[test]
+    fn envelope_beyond_the_back_side() {
+        let (_, pw, _, air) = setup();
+        // İndüklenmiş sürüklemesi büyük uçak
+        let mut ac = Aircraft { mass: 6.0, area: 0.6, polar: DragPolar::Parabolic { cd0: 0.02, k: 0.16 }, cl_max: 2.0, cda_extra: 0.0 };
+        while pw.thrust(1.3 * ac.v_stall(1.225), &air, 0.6) > ac.level(1.3 * ac.v_stall(1.225), 1.225).1 {
+            ac.mass *= 1.05;
+        }
+        let vs = ac.v_stall(1.225);
+        let (_, s) = sweep(&ac, &pw, &air, 32);
+        let (lo, hi) = (s.v_min.unwrap(), s.v_max.unwrap());
+        assert!(lo > 1.25 * vs && hi > 1.5 * vs, "{vs} {lo} {hi}");
+        for v in [lo, hi] {
+            assert!((pw.thrust(v, &air, 0.6) / ac.level(v, 1.225).1 - 1.0).abs() < 0.01);
+        }
+        assert!(pw.thrust(hi * 1.03, &air, 0.6) < ac.level(hi * 1.03, 1.225).1);
+    }
+
+    /// Geçişte iki itki sistemi aynı bataryayı çeker: ileri motor, rotor yükünün
+    /// düşürdüğü gerilimle çalışır
+    #[test]
+    fn transition_sees_combined_sag() {
+        let (ac, mut pw, mut c, air) = setup();
+        pw.battery.r_cell = 0.004;
+        c.battery.r_cell = 0.004;
+        let veh = Vehicle { ac: &ac, fwd: &pw, lift: Some(&c), lift_cda: 0.0 };
+        let r = fly(&veh, &pw.battery, &[Phase::TransitionOut], &air, 1.0)[0];
+        let hover = c.rotor_state(6.0 * G, 0.0, 0.0, &air, 1.0, 0.0).unwrap().0.p_batt * 4.0;
+        let alone = pw.full(0.0, &air, 1.0).unwrap().0.p_batt;
+        assert!(r.status == "ok" && r.power_max < hover + alone, "{} {}", r.power_max, hover + alone);
+        assert!((r.power * r.time / 3600.0 - r.energy_wh).abs() < 1e-9);
     }
 }

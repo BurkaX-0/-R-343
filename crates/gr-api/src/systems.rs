@@ -4,7 +4,7 @@ use gr_core::propulsion::copter::{Copter, Flight};
 use gr_core::propulsion::electric::{Battery, Chemistry, Esc, Motor};
 use gr_core::propulsion::mission::{fly, Phase, Vehicle};
 use gr_core::propulsion::performance::{ceiling, gust_dn, sweep, takeoff, Aircraft, DragPolar, Power};
-use gr_core::propulsion::prop::{Air, Family, PropPoint, Propeller, Station};
+use gr_core::propulsion::prop::{number_rows, Air, Family, PropPoint, Propeller, Station};
 use gr_core::propulsion::{Drive, Operating};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -142,11 +142,9 @@ impl PropArgs {
         };
         let mut q = Propeller::generic("", d * INCH, p * INCH, self.blades, fam, pos(self.width, 0.3, 3.0, "blade width factor")?);
         if !self.geometry.trim().is_empty() {
-            let mut st: Vec<Station> = self
-                .geometry
-                .lines()
-                .filter_map(|l| {
-                    let v: Vec<f64> = l.split([' ', '\t', ',', ';']).filter(|s| !s.is_empty()).map_while(|s| s.parse().ok()).collect();
+            let mut st: Vec<Station> = number_rows(&self.geometry)
+                .into_iter()
+                .filter_map(|v| {
                     (v.len() >= 3 && v[0] > 0.0 && v[0] <= 1.0 && v[1] > 0.0 && v[1] < 1.0 && v[2].abs() < 90.0).then(|| Station { r: v[0], c: v[1], beta: v[2] })
                 })
                 .collect();
@@ -158,12 +156,12 @@ impl PropArgs {
             q.stations = st;
         }
         if !self.table.trim().is_empty() {
-            q.table = Some(Propeller::parse_table(&self.table).ok_or("performance table needs at least 3 rows: J  CT  CP")?);
+            q.table = Some(Propeller::parse_table(&self.table).ok_or("performance table needs at least 3 rows at one rpm: J  CT  CP")?);
         } else if let Some(c) = &self.calib {
             pos(c.rpm, 100.0, 1e5, "calibration rpm")?;
             pos(c.thrust, 1e-3, 1e4, "calibration thrust")?;
             pos(c.power, 0.0, 1e6, "calibration power")?;
-            q.calibrate(c.rpm, c.thrust, c.power, air).ok_or("the static test point cannot be reproduced by this blade; check rpm, thrust and size")?;
+            q.calibrate(c.rpm, c.thrust, c.power, air).ok_or("the static test point cannot be reproduced by this blade; check rpm, thrust, power and size")?;
         }
         Ok(q)
     }
@@ -360,6 +358,25 @@ impl AircraftArgs {
             if t.len() < 3 {
                 return Err("drag polar needs at least 3 valid points".into());
             }
+            // Tutunma kaybı sonrası noktalar CL'ye göre sıralanınca eğriye karışır:
+            // daha büyük CL'de daha az sürükleme varsa nokta atılır
+            let i0 = (0..t.len()).min_by(|&a, &b| t[a].1.total_cmp(&t[b].1)).unwrap_or(0);
+            let mut keep = vec![true; t.len()];
+            let mut m = f64::INFINITY;
+            for i in (i0..t.len()).rev() {
+                keep[i] = t[i].1 <= m;
+                m = m.min(t[i].1);
+            }
+            m = f64::INFINITY;
+            for i in 0..i0 {
+                keep[i] = t[i].1 <= m;
+                m = m.min(t[i].1);
+            }
+            let mut k = keep.iter();
+            t.retain(|_| *k.next().unwrap_or(&true));
+            if t.len() < 3 {
+                return Err("drag polar needs at least 3 valid points before stall".into());
+            }
             DragPolar::Table(t)
         };
         Ok(Aircraft { mass: pos(self.mass, 0.01, 5000.0, "take-off mass [kg]")?, area, polar, cl_max: pos(self.cl_max, 0.1, 5.0, "CL max")?, cda_extra: pos(self.cda_extra, 0.0, 50.0, "drag area [m²]")? })
@@ -465,12 +482,13 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             for &rpm in &a.rpms {
                 pos(rpm, 100.0, 1e5, "rpm")?;
                 let mut pts = vec![];
-                // Sıfır itkiye dek J taraması
-                for k in 0..=60 {
-                    let j = 0.03 * k as f64;
+                // Sıfır itkiye dek J taraması; ölçüm tablosunun sonundan öteye gidilmez
+                let j_end = p.table.as_ref().and_then(|t| t.last()).map_or(3.0, |r| r[0]);
+                for k in 0..=100 {
+                    let j = (0.03 * k as f64).min(j_end);
                     let r = p.solve(j * rpm / 60.0 * p.diameter, rpm, &air);
                     pts.push(prop_json(&r));
-                    if r.ct < 0.0 {
+                    if r.ct < 0.0 || j >= j_end {
                         break;
                     }
                 }
@@ -514,6 +532,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             if hi < lo {
                 return Err("largest diameter is below the smallest".into());
             }
+            pos(a.tw_min, 0.0, 20.0, "minimum thrust/weight")?;
             let n = (((hi - lo).round() as usize) + 1).min(16);
             let mut out = vec![];
             for i in 0..n {
@@ -528,7 +547,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                         c.drive.motor.kv *= k;
                         c.drive.motor.rm /= k * k;
                         c.drive.motor.i0 *= k;
-                        let Some((full, tf, th)) = c.full_throttle(&air, 0.9) else { continue };
+                        let Some((full, tf, th)) = c.full_throttle(&air, 1.0) else { continue };
                         let tw = th / (c.mass * 9.80665);
                         let w = limits(&full, tf, &c.drive, &c.battery);
                         if tw < a.tw_min || w.iter().any(|w| w.ends_with("over")) {
@@ -559,6 +578,10 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 })
                 .collect();
             pos(a.mu, 0.0, 1.0, "rolling friction")?;
+            pos(a.cl_ground, 0.0, 5.0, "ground CL")?;
+            pos(a.hand_launch, 0.0, 200.0, "hand launch speed")?;
+            pos(a.gust, 0.0, 50.0, "gust speed")?;
+            pos(a.aircraft.cl_alpha, 0.1, 10.0, "lift slope [1/rad]")?;
             // Kalkış itkisi: kaba hız tablosu, ara değerle
             let vl = 1.2 * s.v_stall;
             let tt: Vec<f64> = (0..=12).map(|k| pw.thrust(vl * k as f64 / 12.0, &air, 0.95)).collect();
@@ -785,6 +808,61 @@ mod tests {
         assert!(r["full"]["thrust"].as_f64().unwrap() > 3.0);
         for bad in [json!({"diameter": -1.0, "pitch": 5.0, "blades": 2, "family": "electric"}), json!({"diameter": 10.0, "pitch": 5.0, "blades": 0, "family": "electric"}), json!({"diameter": 10.0, "pitch": 5.0, "blades": 2, "family": "x"})] {
             assert!(dispatch("prop", json!({"prop": bad, "rpms": [5000.0]})).is_err());
+        }
+    }
+
+    fn perf(ac: Value) -> Result<Value, String> {
+        dispatch("performance", json!({"aircraft": ac, "drive": drive(1, 10.0, 6.0, 1000.0, "electric"), "battery": bat(3, 4.0), "env": {"avionics": 5.0}}))
+    }
+
+    /// Stall sonrası polar noktaları seyir sürüklemesini bozmamalı
+    #[test]
+    fn post_stall_points_are_dropped() {
+        let mut p: Vec<(f64, f64)> = (0..14).map(|k| (0.1 * k as f64, 0.02 + 0.05 * (0.1 * k as f64).powi(2))).collect();
+        let a = perf(json!({"mass": 2.0, "area": 0.4, "span": 1.7, "clMax": 1.3, "polar": p})).unwrap();
+        p.extend([(1.22, 0.16), (1.12, 0.22), (1.02, 0.30)]);
+        let b = perf(json!({"mass": 2.0, "area": 0.4, "span": 1.7, "clMax": 1.3, "polar": p})).unwrap();
+        assert_eq!(a["points"], b["points"]);
+    }
+
+    /// Uygulama panic=abort ile derlenir: uç ve bozuk girdiler hata döndürmeli
+    #[test]
+    fn hostile_input_does_not_panic() {
+        assert!(air_at(0.0, -300.0).is_err() && air_at(0.0, f64::NAN).is_err() && air_at(1e9, 0.0).is_err());
+        let ac = json!({"mass": 2.0, "area": 0.4, "span": 1.7, "clMax": 1.2, "cd0": 0.035});
+        let env = json!({"avionics": 5.0});
+        let copter = json!({"drive": drive(4, 10.0, 4.5, 900.0, "slowfly"), "battery": bat(4, 5.0), "env": env, "mass": 1.8, "cda": 0.02});
+        let base = [
+            ("prop", json!({"prop": drive(1, 10.0, 5.0, 900.0, "electric")["prop"], "rpms": [6000.0]})),
+            ("powertrain", json!({"drive": drive(1, 10.0, 5.0, 900.0, "electric"), "battery": bat(3, 3.0), "env": env, "speed": 10.0})),
+            ("copter", copter.clone()),
+            ("performance", json!({"aircraft": ac, "drive": drive(1, 10.0, 6.0, 1000.0, "electric"), "battery": bat(3, 4.0), "env": env})),
+            ("mission", json!({"aircraft": ac, "drive": drive(1, 10.0, 6.0, 1000.0, "electric"), "battery": bat(4, 5.0), "env": env, "lift": copter, "phases": [{"kind": "hover", "time": 10.0}, {"kind": "transition"}, {"kind": "cruise", "speed": 14.0, "time": 60.0}]})),
+        ];
+        fn leaves(v: &Value, p: String, o: &mut Vec<String>) {
+            match v {
+                Value::Object(m) => m.iter().for_each(|(k, x)| leaves(x, format!("{p}/{k}"), o)),
+                Value::Array(a) => a.iter().enumerate().for_each(|(k, x)| leaves(x, format!("{p}/{k}"), o)),
+                _ => o.push(p),
+            }
+        }
+        for (cmd, v) in base {
+            let mut l = vec![];
+            leaves(&v, String::new(), &mut l);
+            for p in l {
+                for x in [json!(0.0), json!(-1.0), json!(1e300), json!(1e-9), json!("NaN"), Value::Null] {
+                    let mut w = v.clone();
+                    *w.pointer_mut(&p).unwrap() = x;
+                    let _ = dispatch(cmd, w);
+                }
+            }
+        }
+        for t in ["0 0 0\n1 0 0\n2 0 0", "0 -0.5 0.9\n1 0.9 0.01\n2.9 -0.9 0.9", "NaN NaN NaN", "1e-300 0 0\n1e-299 0 0\n0.1 0 0"] {
+            for key in ["table", "geometry"] {
+                let mut d = drive(1, 10.0, 5.0, 900.0, "electric");
+                d["prop"][key] = json!(t);
+                let _ = dispatch("powertrain", json!({"drive": d, "battery": bat(3, 3.0), "env": env, "speed": 20.0}));
+            }
         }
     }
 }

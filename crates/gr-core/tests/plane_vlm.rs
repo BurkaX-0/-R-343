@@ -57,3 +57,73 @@ fn fin_junction_is_mesh_independent() {
     }
     assert!((cys[0] - cys[2]).abs() < 0.02 * cys[0].abs(), "{cys:?}");
 }
+
+fn taper(semi: f64, c: f64, off: f64, t: f64) -> Wing {
+    let s = |y, chord, offset| Section { y, chord, offset, dihedral_deg: 0.0, twist_deg: 0.0, airfoil: None };
+    Wing::new("t", vec![s(0.0, c, 0.0), s(semi, c * t, off)]).unwrap()
+}
+
+fn crossing(nh: usize, ht_z: f64, inc: f64, fin: bool) -> Plane {
+    let mut v = vec![
+        Surface { name: "w".into(), kind: Kind::Symmetric, wing: taper(1.0, 0.28, 0.028, 0.6), pos: [0.0; 3], incidence_deg: 0.0 },
+        Surface { name: "h".into(), kind: Kind::Symmetric, wing: taper(0.33, 0.17, 0.0085, 0.8), pos: [0.95, 0.0, ht_z], incidence_deg: inc },
+    ];
+    if fin {
+        v.push(Surface { name: "v".into(), kind: Kind::Fin, wing: taper(0.22, 0.18, 0.018, 0.6), pos: [0.93, 0.0, 0.0], incidence_deg: 0.0 });
+    }
+    let mut p = Plane::new(v, 8, nh).unwrap();
+    p.x_ref = 0.07;
+    p
+}
+
+/// Yatay kuyruk dikey kuyruğu içeriden kesiyor. AeroSandbox VLM (dikey kuyruk
+/// kesişim yüksekliğinde bölünmüş, 8 × 14): CYβ −0.1658, Clβ −0.00464,
+/// Cnβ 0.07523. Ağ oturtulmadan CYβ −1.24 … +0.53 arasında zıplıyordu.
+#[test]
+fn tailplane_crossing_the_fin_matches_aerosandbox() {
+    for nh in [14, 20] {
+        let s = crossing(nh, 0.05, 0.0, true).stability(2.0);
+        assert!(rel(s.cy_beta, -0.1658) < 0.05 && rel(s.cl_beta, -0.00464) < 0.05 && rel(s.cn_beta, 0.07523) < 0.05, "{nh} {s:?}");
+    }
+    for inc in [-10.0, -6.0, -5.0, -3.0, 3.0, 6.0] {
+        for z in [0.03, 0.05, 0.12] {
+            let c = crossing(14, z, inc, true).stability(2.0).cy_beta;
+            assert!(c < -0.14 && c > -0.21, "i {inc} z {z}: {c}");
+        }
+    }
+}
+
+/// Kuyruk kanat iziyle aynı düzlemde: nötr nokta ve indüklenmiş sürükleme ağa
+/// göre zıplamamalı (çekirdeksiz statik pay 0.36–0.42, CDi 0.0036–0.0051 idi)
+#[test]
+fn tail_in_wing_wake_plane_is_mesh_independent() {
+    let r: Vec<(f64, f64)> = [14, 20, 26].iter().map(|&n| { let p = crossing(n, 0.0, 0.0, false); (p.stability(2.0).static_margin, p.solve(4.0, 0.0).cdi) }).collect();
+    for q in &r {
+        assert!((q.0 - r[2].0).abs() < 0.012 && rel(q.1, r[2].1) < 0.06, "{r:?}");
+    }
+}
+
+/// Oklu, sivrilen, burulmuş, kırık dihedralli kanat + sivrilen kuyruk + oklu
+/// dikey kuyruk: AeroSandbox 4.2.10 VLM (16 × 10)
+#[test]
+fn swept_twisted_dihedral_aircraft_matches_aerosandbox() {
+    let s = |y, chord, offset, dihedral_deg, twist_deg| Section { y, chord, offset, dihedral_deg, twist_deg, airfoil: None };
+    let w = Wing::new("w", vec![s(0.0, 0.32, 0.0, 4.0, 2.0), s(0.6, 0.24, 0.12, 9.0, 0.5), s(1.1, 0.13, 0.33, 0.0, -2.5)]).unwrap();
+    let mut p = Plane::new(
+        vec![
+            Surface { name: "w".into(), kind: Kind::Symmetric, wing: w, pos: [0.0; 3], incidence_deg: 0.0 },
+            Surface { name: "h".into(), kind: Kind::Symmetric, wing: taper(0.35, 0.18, 0.06, 0.11 / 0.18), pos: [1.1, 0.0, 0.12], incidence_deg: -1.5 },
+            Surface { name: "v".into(), kind: Kind::Fin, wing: taper(0.28, 0.2, 0.12, 0.5), pos: [1.08, 0.0, 0.12], incidence_deg: 0.0 },
+        ],
+        10,
+        24,
+    )
+    .unwrap();
+    p.x_ref = 0.2;
+    let r = p.solve(5.0, 0.0);
+    assert!(rel(r.cl, 0.49047) < 0.01 && rel(r.cdi, 0.00889) < 0.03 && (r.cm - 0.00092).abs() < 0.006, "{r:?}");
+    let r = p.solve(5.0, 6.0);
+    assert!(rel(r.cl, 0.48741) < 0.01 && rel(r.cy, -0.03051) < 0.03 && rel(r.c_roll, -0.01678) < 0.02 && rel(r.cn, 0.01019) < 0.04, "{r:?}");
+    let r = p.solve(-3.0, -8.0);
+    assert!(rel(r.cl, -0.25563) < 0.01 && rel(r.cy, 0.04202) < 0.02 && rel(r.c_roll, 0.01636) < 0.02 && rel(r.cn, -0.01679) < 0.03, "{r:?}");
+}

@@ -160,6 +160,13 @@ impl Propeller {
             if shifted(c).thrust < thrust { lo = c } else { hi = c }
         }
         let r = shifted(hi);
+        // Momentum kuramının alt sınırından az güç ölçüm/birim hatasıdır
+        let ideal = thrust.powf(1.5) / (2.0 * air.rho * PI * self.diameter.powi(2) / 4.0).sqrt();
+        if power > 0.0 && (power < ideal || r.power <= 0.0) {
+            self.stations = base;
+            self.k_power = 1.0;
+            return None;
+        }
         if power > 0.0 {
             self.k_power = power / r.power;
         }
@@ -210,14 +217,18 @@ impl Propeller {
                 let (cl, cd) = self.section.coef(al, re, w / air.a, c / r);
                 (g - 0.5 * w * c * cl, wa, wt, w, cl, cd, g, re)
             };
-            // ψ₀: indüklenmiş hız yok. İtki yönünde kök ψ₀ ile 90° arasında.
+            // ψ₀: indüklenmiş hız yok. Akış açısı φ = (ψ + ψ₀)/2 olduğundan taşımanın
+            // sıfırlandığı ψ bellidir ve kök bu ikisinin arasındadır. Stall yakınında
+            // birden çok kök olabilir: sıfır taşımadan başlayıp ilk kök (en küçük
+            // hücum açısı, tutunmuş akış) alınır; böylece dal J ile sıçramaz.
             let p0 = ua.atan2(ut);
-            let f0 = eval(p0).0;
-            let dir = if f0 <= 0.0 { 1.0 } else { -1.0 };
-            let (mut a, mut z) = (p0, p0);
+            let dp = 2.0 * (beta + self.section.cl0 / self.section.cla - p0);
+            let dp = dp + 0.04 * dp.signum();
+            let (mut a, mut z) = (p0 + dp, p0 + dp);
+            let f0 = eval(z).0;
             let mut ok = false;
-            for i in 1..=30 {
-                z = p0 + dir * 1.55 * (i as f64 / 30.0).powf(1.5);
+            for i in 1..=14 {
+                z = p0 + dp * (1.0 - i as f64 / 14.0);
                 if eval(z).0 * f0 <= 0.0 {
                     ok = true;
                     break;
@@ -263,7 +274,9 @@ impl Propeller {
         let m = t.len();
         let i = t.partition_point(|q| q[0] <= j).clamp(1, m - 1);
         let f = ((j - t[i - 1][0]) / (t[i][0] - t[i - 1][0])).max(if i == 1 { 0.0 } else { f64::NEG_INFINITY });
-        let ct = t[i - 1][1] + f * (t[i][1] - t[i - 1][1]);
+        // Tablo sonunun ötesinde CT artamaz (son satırların ölçüm gürültüsü)
+        let dct = t[i][1] - t[i - 1][1];
+        let ct = if f > 1.0 { t[i][1] + (f - 1.0) * dct.min(0.0) } else { t[i - 1][1] + f * dct };
         let cp = (t[i - 1][2] + f * (t[i][2] - t[i - 1][2])).max(0.0) * self.k_power;
         let power = cp * air.rho * n.powi(3) * d.powi(5);
         let thrust = ct * air.rho * n * n * d.powi(4);
@@ -271,17 +284,45 @@ impl Propeller {
         PropPoint { thrust, torque: power / om, power, ct, cp, j, eta: if ct > 0.0 && cp > 1e-9 { j * ct / cp } else { 0.0 }, re75: 0.0, tip_mach: (om * d / 2.0).hypot(v) / air.a, stalled: 0.0 }
     }
 
-    /// UIUC (J CT CP eta) ya da benzeri sütunlu metin. Artan J, en az 3 satır.
+    /// UIUC (J CT CP eta) ya da benzeri sütunlu metin, tek devir; en az 3 satır.
+    /// Başlıkta J, CT ve CP adları varsa sütunlar ona göre seçilir (APC
+    /// dosyalarında V ilk sütundur). Birden çok başlık = çok devirli dosya: None.
     pub fn parse_table(text: &str) -> Option<Vec<[f64; 3]>> {
-        let mut t: Vec<[f64; 3]> = text
-            .lines()
-            .filter_map(|l| {
-                let v: Vec<f64> = l.split([' ', '\t', ',', ';']).filter(|s| !s.is_empty()).map_while(|s| s.parse().ok()).collect();
-                (v.len() >= 3 && v[..3].iter().all(|x| x.is_finite()) && (0.0..3.0).contains(&v[0]) && v[1].abs() < 1.0 && (0.0..1.0).contains(&v[2])).then(|| [v[0], v[1], v[2]])
+        let mut col = [0, 1, 2];
+        let mut heads = 0;
+        for l in text.lines() {
+            let w: Vec<String> = l.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|s| !s.is_empty()).map(|s| s.to_lowercase()).collect();
+            let at = |k: &str| w.iter().position(|s| s == k);
+            if let (Some(j), Some(t), Some(p)) = (at("j"), at("ct"), at("cp")) {
+                col = [j, t, p];
+                heads += 1;
+            }
+        }
+        if heads > 1 {
+            return None;
+        }
+        let mut t: Vec<[f64; 3]> = number_rows(text)
+            .into_iter()
+            .filter_map(|v| {
+                let r = [*v.get(col[0])?, *v.get(col[1])?, *v.get(col[2])?];
+                (r.iter().all(|x| x.is_finite()) && (0.0..3.0).contains(&r[0]) && r[1].abs() < 1.0 && (0.0..1.0).contains(&r[2])).then_some(r)
             })
             .collect();
         t.sort_by(|a, b| a[0].total_cmp(&b[0]));
         t.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-6);
         (t.len() >= 3).then_some(t)
     }
+}
+
+/// Metnin sayıyla başlayan satırları. Hiç nokta yokken sayılar boşluk ya da ';'
+/// ile ayrılmışsa virgül ondalık ayırıcıdır (Türkçe Excel).
+pub fn number_rows(text: &str) -> Vec<Vec<f64>> {
+    let dec = !text.contains('.') && text.lines().any(|l| l.contains(',') && l.trim().contains([' ', '\t', ';']) && !l.contains(", "));
+    text.lines()
+        .map(|l| {
+            let l = if dec { l.replace(',', ".") } else { l.to_string() };
+            l.split([' ', '\t', ',', ';']).filter(|s| !s.is_empty()).map_while(|s| s.parse().ok()).collect::<Vec<f64>>()
+        })
+        .filter(|v| !v.is_empty())
+        .collect()
 }

@@ -437,8 +437,12 @@ pub fn solve_viscous_robust(airfoil: &Airfoil, alpha_deg: f64, opts: &ViscousOpt
 /// Yakınsamayan noktalar da döner (`converged = false`).
 pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> Vec<Result<ViscousResult, ViscousError>> {
     let mut idx: Vec<usize> = (0..alphas.len()).collect();
-    idx.sort_by(|&a, &b| alphas[a].partial_cmp(&alphas[b]).unwrap());
-    let start = (0..idx.len()).min_by(|&a, &b| alphas[idx[a]].abs().partial_cmp(&alphas[idx[b]].abs()).unwrap()).unwrap_or(0);
+    if alphas.is_empty() {
+        return vec![];
+    }
+    idx.sort_by(|&a, &b| alphas[a].total_cmp(&alphas[b]));
+    let nearest = |target: f64| (0..idx.len()).min_by(|&a, &b| (alphas[idx[a]] - target).abs().total_cmp(&(alphas[idx[b]] - target).abs())).unwrap_or(0);
+    let mut start = nearest(0.0);
     let mut out: Vec<Option<Result<ViscousResult, ViscousError>>> = (0..alphas.len()).map(|_| None).collect();
     // Bir açıyı çöz; yakınsamazsa: (1) soğuk başlangıç, (2) son yakınsamış
     // açıdan ara adımlarla (yarıya bölerek) ilerle.
@@ -531,6 +535,10 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
         let mut fails = 0;
         for q in order {
             let i = idx[q];
+            if out[i].is_some() {
+                fails += 1; // başlangıç aranırken denendi, yakınsamadı
+                continue;
+            }
             if opts.give_up > 0 && fails >= opts.give_up {
                 out[i] = Some(Err(ViscousError::NotAttempted));
                 continue;
@@ -546,7 +554,25 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
         }
         warm
     };
-    let first = run(vec![start], None, &mut out);
+    let mut first = run(vec![start], None, &mut out);
+    // `give_up` iki yönü hemen kapatır: α ≈ 0 yakınsamıyorsa (yüksek kamber,
+    // düşük Re) tutunan bir başlangıç açısı aranır; yoksa bütün polar kaybolurdu.
+    if opts.give_up > 0 && first.is_none() {
+        for target in [6.0, 10.0, 3.0] {
+            let q = nearest(target);
+            if out[idx[q]].is_some() {
+                continue;
+            }
+            first = run(vec![q], None, &mut out);
+            if first.is_some() {
+                start = q;
+                break;
+            }
+        }
+        if first.is_none() {
+            return out.into_iter().map(|r| r.unwrap_or(Err(ViscousError::NotAttempted))).collect();
+        }
+    }
     run((start + 1..idx.len()).collect(), first.clone(), &mut out);
     run((0..start).rev().collect(), first, &mut out);
     let mut out: Vec<Result<ViscousResult, ViscousError>> = out.into_iter().map(|r| r.unwrap()).collect();
@@ -743,7 +769,7 @@ pub fn solve_viscous_from(
     let find_stag = |g: &[f64]| -> (usize, f64) {
         // γ'nın + → − geçtiği paneller içinde hücum kenarına (en küçük x)
         // en yakını; sivri firar kenarındaki sıfır hız geçişleri elenir
-        let ile = (0..np).min_by(|&a, &b| asm.x[a].partial_cmp(&asm.x[b]).unwrap()).unwrap();
+        let ile = (0..np).min_by(|&a, &b| asm.x[a].total_cmp(&asm.x[b])).unwrap();
         let mut k = ile.min(n - 2).max(1);
         let mut best = usize::MAX;
         for i in 1..n - 1 {

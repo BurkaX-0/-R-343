@@ -11,6 +11,8 @@ interface Edit {
   before: unknown;
   after: unknown;
   at: number;
+  /** Aynı kullanıcı eyleminde değişen alanlar tek adımda geri alınır */
+  group: number;
 }
 
 let doc: Doc = {};
@@ -23,6 +25,63 @@ let undoStack: Edit[] = [];
 let redoStack: Edit[] = [];
 let meta: { id: string; name: string; vehicle: Vehicle; dirty: boolean } | null = null;
 let timer: number | undefined;
+let group = 0;
+let groupOpen = false;
+const currentGroup = () => {
+  if (!groupOpen) {
+    groupOpen = true;
+    group++;
+    queueMicrotask(() => (groupOpen = false));
+  }
+  return group;
+};
+
+// Dosyadan ya da eski kayıttan gelen değerler varsayılanın biçimine uydurulur:
+// eksik alan varsayılandan tamamlanır, türü uymayan atılır. Arayüz böylece
+// bozuk dosyayla çökmez.
+const ENUMS: Record<string, string[]> = {
+  "airfoil.source": ["naca", "lib", "file"],
+  "airfoil.mode": ["inviscid", "viscous"],
+  "flow.layer": ["speed", "pressure", "temperature"],
+  "plane.view.color": ["dcp", "heat"],
+  "wing.method": ["vlm", "vlm_visc", "llt"],
+  "fwd.prop.family": ["electric", "slowfly"],
+  "lift.prop.family": ["electric", "slowfly"],
+  "bat.chemistry": ["lipo", "lihv", "liion"],
+  "perf.aero.source": ["aircraft", "manual"],
+  "plane.fuse.roundness": ["round", "soft", "box"],
+  "mission.fixed.kind": ["idle", "climb", "cruise", "descent"],
+  "mission.vtol.kind": ["idle", "vclimb", "hover", "transition", "climb", "cruise", "descent", "back", "vdescent"],
+};
+const isObj = (v: unknown): v is Doc => typeof v === "object" && v !== null && !Array.isArray(v);
+function conform(v: unknown, def: unknown, path: string): unknown {
+  if (v === undefined) return def;
+  if (def === null) return v === null || typeof v === "string" ? v : null;
+  if (Array.isArray(def)) {
+    const list = Array.isArray(v) ? v.filter(isObj).slice(0, 100) : [];
+    if (path === "wing.rows" ? list.length < 2 : !list.length) return def;
+    return list.map((x) => conform(x, def[0], path));
+  }
+  if (isObj(def)) return isObj(v) ? Object.fromEntries(Object.entries(def).map(([k, d]) => [k, conform(v[k], d, `${path}.${k}`)])) : def;
+  if (typeof def === "number") return (typeof v === "number" || (typeof v === "string" && v.trim() !== "")) && Number.isFinite(Number(v)) ? Number(v) : def;
+  if (typeof def === "string") {
+    const s = typeof v === "number" ? String(v) : v;
+    return typeof s === "string" && (!ENUMS[path] || ENUMS[path].includes(s)) ? s : def;
+  }
+  return typeof v === typeof def ? v : def;
+}
+// Aynı değer aynı nesneye uyar: kancaların bağımlılık karşılaştırması bozulmasın
+const cache = new Map<string, { raw: unknown; def: unknown; val: unknown }>();
+function valueOf(key: string, def: unknown): unknown {
+  if (!(key in doc)) return def;
+  const raw = doc[key];
+  const c = cache.get(key);
+  if (c && c.raw === raw && c.def === def) return c.val;
+  let val = conform(raw, def, key);
+  if (same(val, raw)) val = raw;
+  cache.set(key, { raw, def, val });
+  return val;
+}
 
 const RECENT = "gr343.recent";
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -45,7 +104,7 @@ function put(key: string, had: boolean, v: unknown) {
 /** useState gibi, ama değer projeye yazılır. */
 export function useField<T>(key: string, init: T): [T, (v: T | ((p: T) => T)) => void] {
   if (!(key in defaults)) defaults[key] = init;
-  const read = () => (key in doc ? doc[key] : defaults[key]) as T;
+  const read = () => valueOf(key, defaults[key]) as T;
   const [, bump] = useState(0);
   useEffect(() => {
     const f = () => bump((n) => n + 1);
@@ -59,11 +118,12 @@ export function useField<T>(key: string, init: T): [T, (v: T | ((p: T) => T)) =>
     if (same(before, after)) return;
     const now = Date.now();
     const last = undoStack[undoStack.length - 1];
+    const g = currentGroup();
     // Aynı alana art arda yazma (tuş vuruşları) tek adım sayılır
     if (last && last.key === key && now - last.at < 900 && !redoStack.length) {
       last.after = after;
       last.at = now;
-    } else undoStack.push({ key, had: key in doc, before, after, at: now });
+    } else undoStack.push({ key, had: key in doc, before, after, at: now, group: g });
     if (undoStack.length > 300) undoStack.shift();
     redoStack = [];
     put(key, true, after);
@@ -81,17 +141,23 @@ function touch(dirty: boolean) {
 }
 
 export function undo() {
-  const e = undoStack.pop();
-  if (!e) return;
-  redoStack.push(e);
-  put(e.key, e.had, e.before);
+  const g = undoStack[undoStack.length - 1]?.group;
+  if (g == null) return;
+  while (undoStack.length && undoStack[undoStack.length - 1].group === g) {
+    const e = undoStack.pop()!;
+    redoStack.push(e);
+    put(e.key, e.had, e.before);
+  }
   touch(true);
 }
 export function redo() {
-  const e = redoStack.pop();
-  if (!e) return;
-  undoStack.push({ ...e, at: 0 });
-  put(e.key, true, e.after);
+  const g = redoStack[redoStack.length - 1]?.group;
+  if (g == null) return;
+  while (redoStack.length && redoStack[redoStack.length - 1].group === g) {
+    const e = redoStack.pop()!;
+    undoStack.push({ ...e, at: 0 });
+    put(e.key, true, e.after);
+  }
   touch(true);
 }
 
@@ -108,7 +174,7 @@ export function useDocVersion(): number {
 }
 
 /** Birden çok alanı değiştiren işlemler (kanat/uçak dosyası açma) için okuma */
-export const fieldValue = <T,>(key: string, fallback: T): T => (key in doc ? doc[key] : key in defaults ? defaults[key] : fallback) as T;
+export const fieldValue = <T,>(key: string, fallback: T): T => valueOf(key, key in defaults ? defaults[key] : fallback) as T;
 
 export interface Recent {
   id: string;
@@ -116,19 +182,22 @@ export interface Recent {
   vehicle: Vehicle;
   at: number;
   doc: Doc;
+  /** Dosyaya kaydedilmemiş değişiklik var */
+  dirty?: boolean;
 }
 export function recents(): Recent[] {
   try {
     const r = JSON.parse(localStorage.getItem(RECENT) ?? "[]");
-    return Array.isArray(r) ? r.filter((p) => p && p.id && p.doc && ["fixed", "multirotor", "vtol"].includes(p.vehicle)) : [];
+    return Array.isArray(r) ? r.filter((p) => p && typeof p.id === "string" && typeof p.name === "string" && isObj(p.doc) && ["fixed", "multirotor", "vtol"].includes(p.vehicle)) : [];
   } catch {
     return [];
   }
 }
 function remember() {
+  timer = undefined;
   if (!meta) return;
   const rest = recents().filter((r) => r.id !== meta!.id);
-  let list: Recent[] = [{ id: meta.id, name: meta.name, vehicle: meta.vehicle, at: Date.now(), doc }, ...rest].slice(0, 8);
+  let list: Recent[] = [{ id: meta.id, name: meta.name, vehicle: meta.vehicle, at: Date.now(), doc, dirty: meta.dirty }, ...rest].slice(0, 8);
   // Kota dolarsa en eskileri bırak
   while (list.length) {
     try {
@@ -147,11 +216,14 @@ export function forget(id: string) {
   }
 }
 
-function start(d: Doc, m: { id?: string; name: string; vehicle: Vehicle }) {
+function start(d: Doc, m: { id?: string; name: string; vehicle: Vehicle; dirty?: boolean }) {
+  clearTimeout(timer);
+  timer = undefined;
   doc = d;
+  cache.clear();
   undoStack = [];
   redoStack = [];
-  meta = { id: m.id ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, name: m.name, vehicle: m.vehicle, dirty: false };
+  meta = { id: m.id ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, name: m.name, vehicle: m.vehicle, dirty: !!m.dirty };
   subs.forEach((s) => s.forEach((f) => f()));
   pingMeta();
 }
@@ -159,6 +231,7 @@ export const newProject = (vehicle: Vehicle, name: string) => start({}, { vehicl
 export const openRecent = (r: Recent) => start(r.doc, r);
 export function closeProject() {
   clearTimeout(timer);
+  timer = undefined;
   if (undoStack.length || meta?.dirty) remember();
   meta = null;
   pingMeta();
@@ -169,18 +242,19 @@ export function renameProject(name: string) {
   touch(true);
 }
 
-/** Proje dosyasını aç; tanınmazsa false. Tanınmayan alanlar taşınır, tür uymazsa alan atılır. */
+/** Proje dosyasını aç; tanınmazsa false. Tanınmayan alanlar taşınır; değerler okunurken denetlenir. */
 export function openProjectText(text: string): boolean {
   try {
     const d = JSON.parse(text);
-    if (d?.format !== "GR-343 project" || !(d.version >= 1) || typeof d.fields !== "object" || !d.fields || !["fixed", "multirotor", "vtol"].includes(d.vehicle)) return false;
+    if (d?.format !== "GR-343 project" || !(d.version >= 1) || !isObj(d.fields) || !["fixed", "multirotor", "vtol"].includes(d.vehicle)) return false;
     const fields: Doc = {};
     for (const [k, v] of Object.entries(d.fields)) {
-      const def = defaults[k];
-      if (def != null && v != null && (typeof def !== typeof v || Array.isArray(def) !== Array.isArray(v))) continue;
-      fields[k] = v;
+      if (k !== "__proto__") fields[k] = v;
     }
-    start(fields, { vehicle: d.vehicle, name: String(d.name ?? "") || "GR-343" });
+    const name = (typeof d.name === "string" && d.name.trim().slice(0, 120)) || "GR-343";
+    // Aynı dosya yeniden açılınca listede ikinci kez görünmesin
+    const twin = recents().find((r) => r.name === name && r.vehicle === d.vehicle && same(r.doc, fields));
+    start(fields, { id: twin?.id, vehicle: d.vehicle, name });
     remember();
     return true;
   } catch {
@@ -189,12 +263,22 @@ export function openProjectText(text: string): boolean {
 }
 export async function saveProject() {
   if (!meta) return;
+  const saved = { id: meta.id, name: meta.name, doc };
   const text = JSON.stringify({ format: "GR-343 project", version: 1, name: meta.name, vehicle: meta.vehicle, fields: doc }, null, 1);
   const file = `${meta.name.replace(/[^\p{L}\p{N}._ -]/gu, "").trim() || "project"}.gr343`;
-  if (await saveText(text, file, "application/json")) {
-    touch(false);
+  if (await saveText(text, file, "application/json") && meta?.id === saved.id) {
+    // Kaydetme penceresi açıkken yapılan değişiklik kaydedilmiş sayılmaz
+    touch(meta.name !== saved.name || doc !== saved.doc);
   }
 }
+// Pencere, bekleyen kayıt yazılmadan kapanabilir
+const flush = () => {
+  if (!meta || timer === undefined) return;
+  clearTimeout(timer);
+  remember();
+};
+window.addEventListener("pagehide", flush);
+window.addEventListener("blur", flush);
 
 export function useProject() {
   const [, bump] = useState(0);

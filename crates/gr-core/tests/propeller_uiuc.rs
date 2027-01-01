@@ -68,3 +68,72 @@ fn static_calibration_and_table() {
     assert!((t.ct - 0.08).abs() < 1e-12 && (t.cp - 0.039).abs() < 1e-12);
     assert!(q.solve(0.0, 6000.0, &air).ct == 0.09);
 }
+
+/// Uçuşta (en iyi verime dek) yalnız çap × hatveyle bağıl hata, uydurmada
+/// kullanılmayan üç pervane. En kötüsü 11x5.5: itki ≈ %+19, güç ≈ %+13.
+#[test]
+fn held_out_props_in_flight() {
+    use Family::*;
+    let air = Air { rho: 1.18, mu: 1.83e-5, a: 345.0 };
+    for (n, d, p, f, rpm, lim) in [("apce_9x4.5", 9.0, 4.5, Electric, 6018, 0.13), ("apce_11x5.5", 11.0, 5.5, Electric, 6000, 0.20), ("apcsf_11x4.7", 11.0, 4.7, SlowFly, 6004, 0.07)] {
+        let q = Propeller::generic(n, d * 0.0254, p * 0.0254, 2, f, 1.0);
+        let sw = csv(&format!("{n}_J_{rpm}rpm"));
+        let top = sw.iter().max_by(|a, b| (a[0] * a[1] / a[2]).total_cmp(&(b[0] * b[1] / b[2]))).unwrap()[0];
+        for v in sw.iter().filter(|v| v[0] <= top) {
+            let r = q.solve(v[0] * rpm as f64 / 60.0 * q.diameter, rpm as f64, &air);
+            assert!((r.ct / v[1] - 1.0).abs() < lim && (r.cp / v[2] - 1.0).abs() < lim, "{n} {v:?} {} {}", r.ct, r.cp);
+        }
+    }
+}
+
+/// CT ve CP, J ve devirle (kesitler tek tek tutunurken de) en çok birkaç yüzde
+/// basamak yapar; rüzgâr değirmenine geçişte sürekli.
+#[test]
+fn coefficients_are_continuous() {
+    let air = Air { rho: 1.225, mu: 1.79e-5, a: 340.3 };
+    for fam in [Family::Electric, Family::SlowFly] {
+        for b in [2, 4] {
+            for pd in [0.3, 0.6, 1.0, 1.6] {
+                let q = Propeller::generic("", 0.254, pd * 0.254, b, fam, 1.0);
+                let p: Vec<PropPoint> = (0..=300).map(|k| q.solve(0.0075 * k as f64 * 100.0 * 0.254, 6000.0, &air)).collect();
+                for w in p.windows(2) {
+                    let (c, e) = ((w[1].ct - w[0].ct).abs(), (w[1].cp - w[0].cp).abs());
+                    assert!(c < 0.02 && e < 0.02, "{fam:?} {b} {pd} J {}: {} {} / {} {}", w[1].j, w[0].ct, w[1].ct, w[0].cp, w[1].cp);
+                }
+                assert!(p[300].ct < 0.0 && p.iter().all(|r| r.ct.is_finite() && r.cp.is_finite()));
+            }
+        }
+    }
+}
+
+#[test]
+fn table_text_formats() {
+    let uiuc = "  J         CT        CP        eta\n0.100 0.0900 0.0400 0.225\r\n0.300 0.0700 0.0380 0.553\n0.500 0.0300 0.0240 0.625\n";
+    let t = Propeller::parse_table(uiuc).unwrap();
+    assert_eq!(t, vec![[0.1, 0.09, 0.04], [0.3, 0.07, 0.038], [0.5, 0.03, 0.024]]);
+    // Ondalık virgül
+    assert_eq!(Propeller::parse_table("J CT CP\n0,1 0,09 0,04\n0,3 0,07 0,038\n0,5 0,03 0,024").unwrap(), t);
+    assert_eq!(Propeller::parse_table("0,1;0,09;0,04\n0,3;0,07;0,038\n0,5;0,03;0,024").unwrap(), t);
+    assert_eq!(Propeller::parse_table("0.1,0.09,0.04\n0.3,0.07,0.038\n0.5,0.03,0.024").unwrap(), t);
+    // APC sütun düzeni: ilk sütun J değil, V
+    let apc = "V J Pe Ct Cp\n0.0 0.1 0.0 0.09 0.04\n0.9 0.3 0.1 0.07 0.038\n1.8 0.5 0.2 0.03 0.024\n";
+    assert_eq!(Propeller::parse_table(apc).unwrap(), t);
+    assert!(Propeller::parse_table(&format!("{apc}{apc}")).is_none(), "çok devirli dosya karıştırılmamalı");
+    assert!(Propeller::parse_table("RPM CT0 CP0\n2499 0.0893 0.0393\n2800 0.0925 0.0394\n3119 0.0936 0.0392").is_none());
+    // Tablo sonunda ölçüm gürültüsü itkiyi J ile artırmasın
+    let mut q = Propeller::generic("", 0.254, 0.127, 2, Family::Electric, 1.0);
+    q.table = Propeller::parse_table("0 0.1 0.04\n0.4 0.05 0.03\n0.5 0.02 0.018\n0.52 0.021 0.018");
+    let air = Air { rho: 1.225, mu: 1.79e-5, a: 340.3 };
+    assert!(q.solve(1.8 * 100.0 * 0.254, 6000.0, &air).ct <= 0.021);
+}
+
+/// Momentum kuramının izin verdiğinden az güç bildiren ölçüm kabul edilmez
+#[test]
+fn impossible_calibration_is_rejected() {
+    let air = Air { rho: 1.225, mu: 1.79e-5, a: 340.3 };
+    let mut q = Propeller::generic("", 0.254, 0.127, 2, Family::Electric, 1.0);
+    let r = q.solve(0.0, 6000.0, &air);
+    assert!(q.calibrate(6000.0, 5.0, 1.0, &air).is_none());
+    let s = q.solve(0.0, 6000.0, &air);
+    assert!(s.thrust == r.thrust && s.power == r.power, "başarısız kalibrasyon pervaneyi değiştirmemeli");
+}

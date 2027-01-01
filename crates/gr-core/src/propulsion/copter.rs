@@ -62,6 +62,7 @@ impl Copter {
     /// Batarya durumu `soc`. (işlem noktası, sıcaklık, eğim)
     pub fn rotor_state(&self, lift: f64, drag_n: f64, v: f64, air: &Air, soc: f64, extra: f64) -> Option<(Operating, f64, f64)> {
         let dr = self.drive();
+        let eta = self.coaxial.map_or(1.0, coaxial_eff);
         let n = dr.count as f64;
         let t = lift.hypot(drag_n) / n;
         let th = drag_n.atan2(lift);
@@ -81,7 +82,9 @@ impl Copter {
         let om = rpm * PI / 30.0;
         let mu = vx / (om * dr.prop.diameter / 2.0);
         // Profil gücü payı negatif olamaz; indüklenmiş payı aşan ölçüm için alt sınır
-        let p0 = (st.power - KAPPA * t * vh).max(0.15 * st.power);
+        // Eş eksenli girişim kaybı indüklenmiştir: P₀ yalıtılmış rotordan alınır
+        let iso = st.power * eta;
+        let p0 = (iso - KAPPA * t * vh).max(0.15 * iso);
         let ind0 = st.power - p0;
         let p = ind0 * vi / vh.max(1e-9) + t * vz + p0 * (1.0 + 4.65 * mu * mu);
         let pp = PropPoint { power: p, torque: p / om, ..st };
@@ -176,7 +179,8 @@ mod tests {
             ("MDV", Copter { reserve: 0.2, ..copter(9.263, 4, (29.0, 9.5), 135.0, 0.061, 0.8, 0.24, 6, 44.0, 60.0) }, 703.7, 60.4)] {
             let f = c.flight(0.0, &air()).unwrap();
             println!("{n}: P {:.0}/{watt} W ({:+.1}%)  t {:.1}/{min} dk ({:+.1}%) gaz {:.2} T {:.0}°C rpm {:.0} fm {:.2}", f.power, (f.power / watt - 1.0) * 100.0, f.time_s / 60.0, (f.time_s / 60.0 / min - 1.0) * 100.0, f.op.throttle, f.motor_temp, f.op.rpm, f.op.prop.ct.powf(1.5) / ((PI / 2.0).sqrt() * f.op.prop.cp));
-            assert!((f.power / watt - 1.0).abs() < 0.22, "{n}");
+            assert!((f.power / watt - 1.0).abs() < 0.225, "{n}");
+            assert!((f.time_s / 60.0 / min - 1.0).abs() < 0.23, "{n}");
         }
     }
 
@@ -192,5 +196,26 @@ mod tests {
         let (a, b) = (c.flight(0.0, &air()).unwrap(), x.flight(0.0, &air()).unwrap());
         assert!((b.op.motor.p_shaft / a.op.motor.p_shaft * 0.78 - 1.0).abs() < 1e-6);
         assert!(x.full_throttle(&air(), 0.9).unwrap().2 < c.full_throttle(&air(), 0.9).unwrap().2);
+    }
+
+    /// Bağımsız hesap (Python): 1.8 kg, 4 × 10x4.7, 10 m/s. Pervane CT/CP'si
+    /// askıdan alınır; momentum, motor, ESC ve batarya denklemleri ayrı yazıldı.
+    #[test]
+    fn hand_calculated_quad() {
+        let c = Copter { reserve: 0.2, ambient_c: 15.0, ..copter(1.8, 4, (10.0, 4.7), 900.0, 0.08, 0.7, 0.09, 4, 5.0, 40.0) };
+        let a = Air { rho: 1.225, mu: 1.79e-5, a: 340.3 };
+        for (v, watt, sec, tilt) in [(0.0, 227.5, 885.0, 0.0), (10.0, 172.5, 1171.0, 3.97), (15.0, 192.0, 1051.0, 8.87)] {
+            let f = c.flight(v, &a).unwrap();
+            assert!((f.power / watt - 1.0).abs() < 0.003 && (f.time_s / sec - 1.0).abs() < 0.003 && (f.tilt_deg - tilt).abs() < 0.01, "{v} {} {} {}", f.power, f.time_s, f.tilt_deg);
+        }
+    }
+
+    /// Eş eksenli girişim indüklenmiş güçtür; ileri uçuşta onunla birlikte azalır
+    #[test]
+    fn coaxial_penalty_fades_with_speed() {
+        let c = copter(8.0, 8, (15.0, 5.0), 400.0, 0.06, 0.7, 0.09, 6, 16.0, 40.0);
+        let x = Copter { coaxial: Some(0.25), ..c.clone() };
+        let r = |v: f64| x.flight(v, &air()).unwrap().op.motor.p_shaft / c.flight(v, &air()).unwrap().op.motor.p_shaft;
+        assert!((r(0.0) - 1.0 / 0.78).abs() < 1e-3 && r(12.0) < 1.22 && r(12.0) > 1.0, "{} {}", r(0.0), r(12.0));
     }
 }

@@ -4,11 +4,11 @@ import { call } from "./api";
 import { Strings } from "./i18n";
 import { fieldValue, useDocVersion, useField } from "./project";
 import { Plot } from "./plot";
-import { Num, useQ } from "./unitsys";
+import { Num, parseNum, useQ } from "./unitsys";
 import { saveText } from "./files";
-import { parseNum } from "./wing";
 import { useSolve } from "./useSolve";
-import { BatteryInfo, BatteryInputs, batteryArgs, clock, driveArgs, DriveInputs, EnvInputs, envArgs, grams, MOTOR, MotorF, n, OpPoint, PROP, PropF, ThrottleTable, Warnings } from "./drive";
+import { apiError } from "./errors";
+import { BatteryInfo, BatteryInputs, batteryArgs, clock, driveArgs, DriveInputs, EnvInputs, envArgs, grams, MOTOR, MotorF, n, need, OpPoint, PROP, PropF, ThrottleTable, Warnings } from "./drive";
 
 interface Flight {
   v: number;
@@ -42,11 +42,6 @@ interface Hit {
   current: number;
 }
 
-const need = (s: string) => {
-  const v = parseNum(s);
-  if (!Number.isFinite(v)) throw new Error("number");
-  return v;
-};
 const LAYOUT = { coaxial: false, spacing: "0.3", cda: "0.02" };
 export function copterArgs(vtol: boolean) {
   const l = fieldValue("lift.layout", LAYOUT);
@@ -64,15 +59,14 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [sErr, setSErr] = useState<string | null>(null);
-  const { res, error, busy } = useSolve<CopterRes>("copter", () => copterArgs(vtol), [ver], active, t.invalidNumbers);
+  const { res, error, stale, busy } = useSolve<CopterRes>(t, "copter", () => copterArgs(vtol), [ver], active);
   const search = async () => {
     setSearching(true);
     setSErr(null);
     try {
       setHits((await call<{ items: Hit[] }>("suggest", { copter: copterArgs(vtol), dMin: need(range.min), dMax: need(range.max), twMin: need(range.tw) })).items);
     } catch (e) {
-      const m = e instanceof Error ? e.message : String(e);
-      setSErr(m === "number" ? t.invalidNumbers : m);
+      setSErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSearching(false);
     }
@@ -115,7 +109,7 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
             {searching ? t.computing : t.findParts}
           </button>
           <p class="note">{t.partFinderNote}</p>
-          {sErr && <p class="error">{sErr}</p>}
+          {sErr && <p class="error">{apiError(t, sErr)}</p>}
           {hits && hits.length === 0 && <p class="error">{t.noParts}</p>}
           {hits && hits.length > 0 && (
             <table class="results">
@@ -157,8 +151,12 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
           )}
         </section>
       </aside>
-      <div class="plots">
-        {error && <p class="error">{error}</p>}
+      <div class={stale ? "plots stale" : "plots"}>
+        {error && (
+          <p class="error" role="alert">
+            {error} {stale && t.staleResults}
+          </p>
+        )}
         {busy && <p class="note">{t.computing}</p>}
         {res && (
           <>
@@ -176,7 +174,7 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
             <div class="grid2">
               <dl class="readout">
                 <dt>{t.maxThrust}</dt>
-                <dd>{n(grams(res.full.thrustTotal), 0)} g</dd>
+                <dd>{q.f("gram", grams(res.full.thrustTotal), 0)}</dd>
                 <dt>{t.payloadTw2}</dt>
                 <dd>{q.f("mass", res.payload, 2)}</dd>
                 <dt>{t.fullCurrent}</dt>
@@ -186,7 +184,7 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
                 <dt>{t.batteryVoltage}</dt>
                 <dd>{n(res.full.vBatt, 1)} V</dd>
                 <dt>{t.diskLoading}</dt>
-                <dd>{n(res.diskLoading, 1)} kg/m²</dd>
+                <dd>{q.f("diskload", res.diskLoading, q.u("diskload") === "kg/m²" ? 1 : 2)}</dd>
               </dl>
               <dl class="readout">
                 {!vtol && (
@@ -221,8 +219,8 @@ export function MultirotorWorkspace({ t, vtol, active }: { t: Strings; vtol: boo
                   <Plot title={t.tiltVsSpeed} height={240} xLabel={`V [${q.u("speed")}]`} yLabel="θ [°]" series={[{ x: V, y: f.map((p) => p.tilt) }]} />
                 </>
               )}
-              <Plot title={t.thrustVsThrottle} height={240} xLabel={`${t.throttle} [%]`} yLabel={`${t.thrustEach} [g]`} series={[{ x: tb.map((p) => p.throttle * 100), y: tb.map((p) => grams(p.thrust)), markers: true }]} />
-              <Plot title={t.gwVsThrust} height={240} xLabel={`${t.thrustEach} [g]`} yLabel="g/W" series={[{ x: tb.map((p) => grams(p.thrust)), y: tb.map((p) => p.gPerW ?? NaN), markers: true }]} />
+              <Plot title={t.thrustVsThrottle} height={240} xLabel={`${t.throttle} [%]`} yLabel={`${t.thrustEach} [${q.u("gram")}]`} series={[{ x: tb.map((p) => p.throttle * 100), y: tb.map((p) => q.v("gram", grams(p.thrust))), markers: true }]} />
+              <Plot title={t.gwVsThrust} height={240} xLabel={`${t.thrustEach} [${q.u("gram")}]`} yLabel="g/W" series={[{ x: tb.map((p) => q.v("gram", grams(p.thrust))), y: tb.map((p) => p.gPerW ?? NaN), markers: true }]} />
             </div>
             <ThrottleTable t={t} rows={tb} />
             <div class="btnrow">

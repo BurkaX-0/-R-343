@@ -41,9 +41,28 @@ fn bspline(sx: &Spline, sy: &Spline, ks: &[f64]) -> Curve {
 
 /// (üst: firar → hücum, alt: hücum → firar)
 fn curves(foil: &Airfoil) -> (Curve, Curve) {
-    let f = foil.normalized().repanel(100);
-    let s = f.arc_length();
-    let (sx, sy) = (Spline::new(&s, &f.x), Spline::new(&s, &f.y));
+    let src = foil.normalized();
+    // Az denetim noktası SolidWorks'te düzenlemeyi kolaylaştırır; ama flap
+    // köşesi, sivri kuyruk gibi yerler daha sık düğüm ister (100 düğümde 20°
+    // flap köşesi 2 mm/m kayıyordu). Sapma 1e-4 veteri aşarsa sıklaştır, en
+    // sonunda özgün noktaların kendisini kullan.
+    let fit = |f: &Airfoil| {
+        let s = f.arc_length();
+        let (sx, sy) = (Spline::new(&s, &f.x), Spline::new(&s, &f.y));
+        (s, sx, sy)
+    };
+    let (f, (s, sx, sy)) = [100, 160, 240]
+        .iter()
+        .map(|&n| {
+            let f = src.repanel(n);
+            let c = fit(&f);
+            (f, c)
+        })
+        .find(|(_, (s, sx, sy))| deviation(&src, s, sx, sy) < 1e-4)
+        .unwrap_or_else(|| {
+            let c = fit(&src);
+            (src.clone(), c)
+        });
     // Hücum kenarı: dx/ds = 0
     let i = (1..f.len() - 1).min_by(|&a, &b| f.x[a].total_cmp(&f.x[b])).unwrap();
     let (mut a, mut b) = (s[i - 1], s[i + 1]);
@@ -54,12 +73,40 @@ fn curves(foil: &Airfoil) -> (Curve, Curve) {
     let le = 0.5 * (a + b);
     // LE'ye çok yakın düğüm varsa onun yerine LE kullanılır. Parça spline'ın
     // gerçek kırılma noktalarını kapsamalı; atılan düğüm yalnız birkaç µ'lük.
-    let near = 1e-9;
+    let near = 1e-6;
     let mut up: Vec<f64> = s.iter().copied().filter(|q| *q < le - near).collect();
     up.push(le);
     let mut lo = vec![le];
     lo.extend(s.iter().copied().filter(|q| *q > le + near));
-    (bspline(&sx, &sy, &up), bspline(&sx, &sy, &lo))
+    let (u, mut l) = (bspline(&sx, &sy, &up), bspline(&sx, &sy, &lo));
+    // İki eğri hücum kenarında tam aynı noktada buluşur (CAD'de kapalı kontur)
+    l.ctrl[0] = u.ctrl[u.ctrl.len() - 1];
+    (u, l)
+}
+
+/// Özgün noktaların spline eğrisine en büyük uzaklığı
+fn deviation(src: &Airfoil, s: &[f64], sx: &Spline, sy: &Spline) -> f64 {
+    let mut q: Vec<(f64, f64)> = vec![];
+    for w in s.windows(2) {
+        for k in 0..4 {
+            let t = w[0] + (w[1] - w[0]) * k as f64 / 4.0;
+            q.push((sx.eval(t).0, sy.eval(t).0));
+        }
+    }
+    q.push((sx.eval(s[s.len() - 1]).0, sy.eval(s[s.len() - 1]).0));
+    src.x
+        .iter()
+        .zip(&src.y)
+        .map(|(&x, &y)| {
+            q.windows(2)
+                .map(|w| {
+                    let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+                    let t = (((x - w[0].0) * dx + (y - w[0].1) * dy) / (dx * dx + dy * dy).max(1e-300)).clamp(0.0, 1.0);
+                    (x - w[0].0 - t * dx).hypot(y - w[0].1 - t * dy)
+                })
+                .fold(f64::INFINITY, f64::min)
+        })
+        .fold(0.0, f64::max)
 }
 
 pub fn dxf(foil: &Airfoil, chord: f64, polyline: bool) -> String {
@@ -209,6 +256,25 @@ mod tests {
             }
         }
         d[3]
+    }
+
+    /// Flap köşesi, kubbeli kamber ve sivri kuyruk: özgün noktalar eğriden en
+    /// çok 0,1 mm/m sapar; iki parça hücum kenarında tam birleşir
+    #[test]
+    fn spline_follows_corners() {
+        let flap = super::super::edit::flap(&naca("2412", 200, false).unwrap(), 0.75, 0.5, 20.0).unwrap();
+        for f in [flap.clone(), flap.repanel(160), naca("9225", 200, true).unwrap(), naca("0004", 200, true).unwrap(), super::super::db::get("s1223").unwrap().airfoil()] {
+            let (u, l) = curves(&f);
+            assert_eq!(*u.ctrl.last().unwrap(), l.ctrl[0]);
+            let n = f.normalized();
+            let q: Vec<(f64, f64)> = [&u, &l].iter().flat_map(|c| (0..=3000).map(|i| eval(c, (c.knots[0] + (c.knots.last().unwrap() - c.knots[0]) * i as f64 / 3000.0).min(c.knots.last().unwrap() - 1e-12))).collect::<Vec<_>>()).collect();
+            let d = n.x.iter().zip(&n.y).map(|(x, y)| q.windows(2).map(|w| {
+                let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+                let t = (((x - w[0].0) * dx + (y - w[0].1) * dy) / (dx * dx + dy * dy).max(1e-300)).clamp(0.0, 1.0);
+                (x - w[0].0 - t * dx).hypot(y - w[0].1 - t * dy)
+            }).fold(1.0, f64::min)).fold(0.0, f64::max);
+            assert!(d < 1.2e-4, "{} {d}", f.name);
+        }
     }
 
     #[test]

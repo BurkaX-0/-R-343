@@ -8,7 +8,27 @@ declare global {
   }
 }
 
+let inflight = 0;
+/** Süren hesap kalmayınca döner (yazdırmadan önce). Kısa sessizlik, ertelenmiş çağrıları da kapsar. */
+export async function settled(quietMs = 600, limitMs = 180000): Promise<void> {
+  const t0 = Date.now();
+  let quiet = Date.now();
+  while (Date.now() - quiet < quietMs && Date.now() - t0 < limitMs) {
+    await new Promise((r) => setTimeout(r, 50));
+    if (inflight > 0) quiet = Date.now();
+  }
+}
+
 export async function call<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
+  inflight++;
+  try {
+    return await send<T>(cmd, args);
+  } finally {
+    inflight--;
+  }
+}
+
+async function send<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   if (window.__TAURI_INTERNALS__) {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<T>("call", { cmd, args });

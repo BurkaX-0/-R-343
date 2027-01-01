@@ -1,7 +1,10 @@
 // Profil çalışma alanı: geometri, viskoz olmayan / viskoz analiz, polarlar.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { FlowView } from "./flow";
 import { useField } from "./project";
-import { Num } from "./unitsys";
+import { Num, NumV, parseNum } from "./unitsys";
+import { apiError } from "./errors";
+import { alphaList } from "./wing";
 import { saveText } from "./files";
 import { AirfoilData, InviscidResult, PolarPoint, ViscousResult, call } from "./api";
 import { Plot, Series } from "./plot";
@@ -18,12 +21,11 @@ export function fmtRe(re: number): string {
   const m = re / 10 ** e;
   return `${m.toFixed(2).replace(/\.?0+$/, "")}·10${String(e).split("").map((c) => SUP[+c]).join("")}`;
 }
-const parseNum = (s: string) => Number(s.trim().replace(",", "."));
 
 const POLAR_COLORS = ["#2a5c8a", "#d4461a", "#3d7a4a", "#7a5899", "#8a6a1c", "#1e2833"];
 
 type Mode = "inviscid" | "viscous";
-type View = "point" | "polar";
+type View = "point" | "flow" | "polar";
 type BlQty = "cf" | "hk" | "theta" | "dstar" | "ue";
 
 type Source = "naca" | "lib" | "file";
@@ -55,7 +57,7 @@ interface StoredPolar {
   pts: PolarPoint[];
 }
 
-export function AirfoilWorkspace({ t }: { t: Strings }) {
+export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean }) {
   // ---- geometri ----
   const [designation, setDesignation] = useField("airfoil.designation", "2412");
   const [vertical, setVertical] = useField("airfoil.vertical", false);
@@ -84,8 +86,9 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
   const [xtrU, setXtrU] = useField("airfoil.xtrU", 1);
   const [xtrL, setXtrL] = useField("airfoil.xtrL", 1);
   const [xfoilMode, setXfoilMode] = useField("airfoil.xfoilMode", false);
-  const [inv, setInv] = useState<InviscidResult | null>(null);
-  const [visc, setVisc] = useState<ViscousResult | null>(null);
+  // Sonuç, hesaplandığı profil ve koşullarla birlikte tutulur: girdiler
+  // değişirken eski sayılar yeni koşulların başlığı altında görünmesin
+  const [point, setPoint] = useState<{ foil: AirfoilData; alpha: number; cond: string; mach: number; key: string; inv?: InviscidResult; visc?: ViscousResult } | null>(null);
   const [busy, setBusy] = useState(false);
   const [blQty, setBlQty] = useState<BlQty>("cf");
   // ---- Re hesaplayıcı ----
@@ -104,21 +107,28 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
   const [polarBusy, setPolarBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reqId = useRef(0);
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
 
   // Birden çok Re: ";" veya boşlukla ayrılır (virgül ondalık ayıracı olabilir)
   const reList = reText.split(/[;\s]+/).filter((v) => v !== "").map(parseNum);
   const re = reList[0] ?? NaN;
   const reValid = reList.length > 0 && reList.length <= 6 && reList.every((r) => Number.isFinite(r) && r >= 1e3 && r <= 1e9);
 
+  const foilReq = useRef(0);
+  const foilKey = useRef("");
   useEffect(() => {
+    if (!active) return;
+    const key = JSON.stringify([source, designation, vertical, closedTe, panels, fileText, libId]);
+    if (key === foilKey.current) return;
+    const id = ++foilReq.current;
     const req =
       source === "file" && fileText
         ? call<AirfoilData>("load_dat", { text: fileText, panels })
         : source === "lib"
           ? call<AirfoilData>("lib_load", { id: libId, panels })
           : call<AirfoilData>("naca", { designation, verticalThickness: vertical, closedTe, panels });
-    req.then((f) => (setBaseFoil(f), setError(null))).catch((e) => setError(String(e.message ?? e)));
-  }, [source, designation, vertical, closedTe, panels, fileText, libId]);
+    req.then((f) => id === foilReq.current && ((foilKey.current = key), setBaseFoil(f), setError(null))).catch((e) => id === foilReq.current && ((foilKey.current = ""), fail(e)));
+  }, [source, designation, vertical, closedTe, panels, fileText, libId, active]);
 
   // Geometri düzenleme: hedef kalınlık/kamber (%) ve flap
   const editActive = editT.trim() !== "" || editM.trim() !== "" || (flapDeg.trim() !== "" && parseNum(flapDeg) !== 0);
@@ -134,79 +144,95 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     let cs = 1;
     if (Number.isFinite(tM)) {
       if (Math.abs(baseFoil.maxCamber) < 1e-4) {
-        setError(t.noCamberToScale);
+        setError("@noCamberToScale");
         return;
       }
       cs = tM / baseFoil.maxCamber;
     }
     const fd = flapDeg.trim() === "" ? 0 : parseNum(flapDeg);
     const hx = parseNum(hingeX);
-    if (![ts, cs, fd, hx].every(Number.isFinite)) return;
+    if ((editT.trim() !== "" && !Number.isFinite(tT)) || (editM.trim() !== "" && !Number.isFinite(tM)) || ![fd, hx].every(Number.isFinite)) {
+      setError("@invalidNumbers");
+      return;
+    }
+    let live = true;
     const timer = setTimeout(() => {
       call<AirfoilData>("edit_airfoil", {
         name: baseFoil.name, x: baseFoil.x, y: baseFoil.y,
         thicknessScale: ts, camberScale: cs, flapDeg: fd, hingeX: hx, panels,
       })
-        .then((f) => (setFoil(f), setError(null)))
-        .catch((e) => setError(String(e.message ?? e)));
+        .then((f) => live && (setFoil(f), setError(null)))
+        .catch((e) => live && fail(e));
     }, 200);
-    return () => clearTimeout(timer);
+    return () => ((live = false), clearTimeout(timer));
   }, [baseFoil, editT, editM, flapDeg, hingeX]);
 
   // Kütüphane araması (yazarken, kısa gecikmeyle)
   useEffect(() => {
-    if (source !== "lib") return;
+    if (source !== "lib" || !active) return;
+    let live = true;
     const pctOrNull = (s: string) => (s.trim() === "" || !Number.isFinite(parseNum(s)) ? undefined : parseNum(s) / 100);
     const timer = setTimeout(() => {
       call<{ total: number; items: LibItem[] }>("lib_search", { query: libQuery, limit: 300, tMin: pctOrNull(libTMin), tMax: pctOrNull(libTMax) })
-        .then(setLibHits)
-        .catch((e) => setError(String(e.message ?? e)));
+        .then((r) => live && setLibHits(r))
+        .catch((e) => live && fail(e));
     }, 120);
-    return () => clearTimeout(timer);
-  }, [source, libQuery, libTMin, libTMax]);
+    return () => ((live = false), clearTimeout(timer));
+  }, [source, libQuery, libTMin, libTMax, active]);
 
   const mach = parseNum(machText);
   const machValid = Number.isFinite(mach) && mach >= 0 && mach <= 0.8;
   const viscArgs = () => ({ x: foil!.x, y: foil!.y, re, ncrit, xtrUpper: xtrU, xtrLower: xtrL, xfoilMode, mach: machValid ? mach : 0 });
 
+  const conditions = (r: number = re) => `Re = ${fmtRe(r)}${machValid && mach > 0 ? `, M = ${num(mach, 2)}` : ""}, Ncrit = ${ncrit}${xfoilMode ? ", XFOIL" : ""}`;
+
   // Tek nokta analizi (girdiler değişince, kısa gecikmeyle)
   useEffect(() => {
-    if (!foil || !Number.isFinite(alpha)) return;
+    if (!foil || !active) return;
     const id = ++reqId.current;
-    const timer = setTimeout(() => {
-      if (mode === "inviscid") {
-        if (!machValid) return;
-        call<InviscidResult[]>("inviscid", { x: foil.x, y: foil.y, alphas: [alpha], mach })
-          .then((r) => id === reqId.current && (setInv(r[0]), setVisc(null), setError(null)))
-          .catch((e) => setError(String(e.message ?? e)));
-      } else {
-        if (!reValid) return;
-        setBusy(true);
-        call<ViscousResult>("viscous", { ...viscArgs(), alpha })
-          .then((r) => id === reqId.current && (setVisc(r), setInv(null), setError(null)))
-          .catch((e) => setError(String(e.message ?? e)))
-          .finally(() => id === reqId.current && setBusy(false));
+    const timer = setTimeout(async () => {
+      // Geçersiz Re ya da Mach alanın altında belirtilir
+      if (!machValid || (mode === "viscous" && !reValid)) return;
+      const at = { foil, alpha, mach, cond: mode === "viscous" ? conditions() : "", key: JSON.stringify([mode, alpha, mach, re, ncrit, xtrU, xtrL, xfoilMode]) };
+      if (point && point.foil === foil && point.key === at.key) return;
+      setBusy(true);
+      try {
+        const r = mode === "inviscid" ? { inv: (await call<InviscidResult[]>("inviscid", { x: foil.x, y: foil.y, alphas: [alpha], mach }))[0] } : { visc: await call<ViscousResult>("viscous", { ...viscArgs(), alpha }) };
+        if (id === reqId.current) (setPoint({ ...at, ...r }), setError(null));
+      } catch (e) {
+        if (id === reqId.current) fail(e);
+      } finally {
+        if (id === reqId.current) setBusy(false);
       }
     }, 250);
-    return () => clearTimeout(timer);
-  }, [foil, alpha, mode, reText, ncrit, xtrU, xtrL, xfoilMode, machText]);
+    return () => (clearTimeout(timer), setBusy(false));
+  }, [foil, alpha, mode, reText, ncrit, xtrU, xtrL, xfoilMode, machText, active]);
+  const shown = point && (mode === "viscous" ? point.visc : point.inv) ? point : null;
+  const inv = shown?.inv ?? null;
+  const visc = shown?.visc ?? null;
+  const pf = shown?.foil ?? foil;
 
   // Re hesaplayıcı
   useEffect(() => {
     if (!showReCalc) return;
+    let live = true;
     call<{ kinematicViscosity: number; speedOfSound: number }>("atmosphere", { altitudeM: altitude })
-      .then((a) => (setReCalc((speed * chord) / a.kinematicViscosity), setMachCalc(speed / a.speedOfSound)))
-      .catch(() => (setReCalc(null), setMachCalc(null)));
+      .then((a) => live && (setReCalc((speed * chord) / a.kinematicViscosity), setMachCalc(speed / a.speedOfSound)))
+      .catch(() => live && (setReCalc(null), setMachCalc(null)));
+    return () => void (live = false);
   }, [showReCalc, chord, speed, altitude]);
 
-  const le = useMemo(() => (foil ? foil.x.indexOf(Math.min(...foil.x)) : 0), [foil]);
+  const le = useMemo(() => (pf ? pf.x.indexOf(Math.min(...pf.x)) : 0), [pf]);
 
   const onFile = async (e: Event) => {
-    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
     if (f) {
-      setFileText(await f.text());
+      const text = await f.text();
+      setFileText(text);
       setSource("file");
     }
+    input.value = "";
   };
 
   const download = (text: string, name: string, type = "text/plain") => void saveText(text, name, type);
@@ -221,21 +247,19 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
   const exportCad = async (format: "dxf" | "xyz") => {
     if (!foil) return;
     try {
-      const c = Number(cadChord.replace(",", "."));
+      const c = parseNum(cadChord);
+      if (!Number.isFinite(c)) throw new Error("@invalidNumbers");
       download(await call<string>("export_dxf", { name: foil.name, x: foil.x, y: foil.y, chordMm: c, format }), `${safe(foil.name)}_${c}mm.${format === "dxf" ? "dxf" : "txt"}`);
     } catch (e) {
-      setError(String(e));
+      fail(e);
     }
   };
 
-  const conditions = (r: number = re) => `Re = ${fmtRe(r)}${machValid && mach > 0 ? `, M = ${num(mach, 2)}` : ""}, Ncrit = ${ncrit}${xfoilMode ? ", XFOIL" : ""}`;
-
   const runPolar = async () => {
-    if (!foil || !reValid || aStep <= 0 || aTo < aFrom) return;
-    const alphas: number[] = [];
-    for (let a = aFrom; a <= aTo + 1e-9 && alphas.length < 200; a += aStep) alphas.push(Math.round(a * 1000) / 1000);
+    if (!foil || !reValid) return;
     setPolarBusy(true);
     try {
+      const alphas = alphaList(aFrom, aTo, aStep, 200);
       for (const r of reList) {
         const pts = await call<PolarPoint[]>("polar", { ...viscArgs(), re: r, alphas });
         const summary = await call<PolarSummary | null>("polar_summary", { points: pts }).catch(() => null);
@@ -249,8 +273,8 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
         setView("polar");
       }
       setError(null);
-    } catch (e: any) {
-      setError(String(e?.message ?? e));
+    } catch (e) {
+      fail(e);
     } finally {
       setPolarBusy(false);
     }
@@ -266,17 +290,17 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
 
   // ---- grafik serileri ----
   const cpSeries: Series[] = [];
-  if (foil && mode === "inviscid" && inv) {
-    cpSeries.push({ x: foil.x.slice(0, le + 1), y: inv.cp.slice(0, le + 1), label: t.upper });
-    cpSeries.push({ x: foil.x.slice(le), y: inv.cp.slice(le), dash: "5 3", label: t.lower });
+  if (pf && inv) {
+    cpSeries.push({ x: pf.x.slice(0, le + 1), y: inv.cp.slice(0, le + 1), label: t.upper });
+    cpSeries.push({ x: pf.x.slice(le), y: inv.cp.slice(le), dash: "5 3", label: t.lower });
   }
-  if (foil && mode === "viscous" && visc) {
-    cpSeries.push({ x: foil.x, y: visc.cpInviscid, color: "var(--ink-2)", width: 1, dash: "2 3", label: t.inviscidShort });
-    cpSeries.push({ x: foil.x.slice(0, le + 1), y: visc.cp.slice(0, le + 1), label: t.upper });
-    cpSeries.push({ x: foil.x.slice(le), y: visc.cp.slice(le), dash: "5 3", label: t.lower });
+  if (pf && visc) {
+    cpSeries.push({ x: pf.x, y: visc.cpInviscid, color: "var(--ink-2)", width: 1, dash: "2 3", label: t.inviscidShort });
+    cpSeries.push({ x: pf.x.slice(0, le + 1), y: visc.cp.slice(0, le + 1), label: t.upper });
+    cpSeries.push({ x: pf.x.slice(le), y: visc.cp.slice(le), dash: "5 3", label: t.lower });
   }
-  const cpCrit = (mode === "viscous" ? visc?.cpCritical : inv?.cpCritical) ?? null;
-  if (foil && cpCrit != null && cpSeries.length > 0) {
+  const cpCrit = (visc ? visc.cpCritical : inv?.cpCritical) ?? null;
+  if (pf && cpCrit != null && cpSeries.length > 0) {
     cpSeries.push({ x: [0, 1], y: [cpCrit, cpCrit], color: "var(--test)", width: 1, dash: "6 3", label: "Cp*" });
   }
   const blSeries: Series[] = [];
@@ -287,7 +311,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
     if (blQty !== "cf") blSeries.push({ x: visc.wake.x, y: pick(visc.wake), dash: "1 3", label: t.wake });
   }
   const geomSeries: Series[] = foil ? [{ x: foil.x, y: foil.y, color: "var(--ink)", width: 1.4 }] : [];
-  if (foil && visc) {
+  if (foil && visc && pf === foil) {
     // geçiş noktaları: profilin üstünde/altında kısa dikey işaret
     for (const [xt, sgn] of [
       [visc.xtrUpper, 1],
@@ -366,7 +390,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
               </div>
               <ul class="liblist" role="listbox" aria-label={t.library}>
                 {libHits.items.map((it) => (
-                  <li key={it.id} role="option" aria-selected={it.id === libId} tabIndex={0} onClick={() => setLibId(it.id)} onKeyDown={(e) => e.key === "Enter" && setLibId(it.id)} title={it.title}>
+                  <li key={it.id} role="option" aria-selected={it.id === libId} tabIndex={0} onClick={() => setLibId(it.id)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setLibId(it.id))} title={it.title}>
                     <span class="nm">{it.id}</span>
                     <span class="tc">{num(it.t * 100, 1)}</span>
                     <span class="tt">{it.title}</span>
@@ -397,10 +421,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
               </label>
             </>
           )}
-          <label class="field">
-            <span>{t.panels}</span>
-            <input type="number" min={40} max={400} step={10} value={panels} onChange={(e) => setPanels(Number(e.currentTarget.value) || 160)} />
-          </label>
+          <NumV label={t.panels} integer step={10} min={40} max={400} value={panels} set={setPanels} />
           {foil && (
             <>
               <dl class="readout three">
@@ -417,22 +438,10 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
               <details class="edit" open={editActive}>
                 <summary>{t.editGeometry}</summary>
                 <div class="grid2f">
-                  <label class="field">
-                    <span>{t.thickness} %</span>
-                    <input inputMode="decimal" placeholder={baseFoil ? num(baseFoil.maxThickness * 100, 2) : ""} value={editT} onInput={(e) => setEditT(e.currentTarget.value)} />
-                  </label>
-                  <label class="field">
-                    <span>{t.camber} %</span>
-                    <input inputMode="decimal" placeholder={baseFoil ? num(baseFoil.maxCamber * 100, 2) : ""} value={editM} onInput={(e) => setEditM(e.currentTarget.value)} />
-                  </label>
-                  <label class="field">
-                    <span>{t.flapAngle}</span>
-                    <input inputMode="decimal" placeholder="0" value={flapDeg} onInput={(e) => setFlapDeg(e.currentTarget.value)} />
-                  </label>
-                  <label class="field">
-                    <span>{t.hingeX}</span>
-                    <input inputMode="decimal" value={hingeX} onInput={(e) => setHingeX(e.currentTarget.value)} />
-                  </label>
+                  <Num label={t.thickness} unit="%" optional placeholder={baseFoil ? num(baseFoil.maxThickness * 100, 2) : ""} value={editT} set={setEditT} />
+                  <Num label={t.camber} unit="%" optional placeholder={baseFoil ? num(baseFoil.maxCamber * 100, 2) : ""} value={editM} set={setEditM} />
+                  <Num label={t.flapAngle} optional placeholder="0" value={flapDeg} set={setFlapDeg} />
+                  <Num label={t.hingeX} value={hingeX} set={setHingeX} />
                 </div>
                 {editActive && (
                   <button class="plain" onClick={() => (setEditT(""), setEditM(""), setFlapDeg(""))}>
@@ -470,10 +479,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
               {t.viscous}
             </button>
           </div>
-          <label class="field">
-            <span>{t.alpha}</span>
-            <input type="number" step={0.5} value={alpha} onInput={(e) => setAlpha(Number(e.currentTarget.value))} />
-          </label>
+          <NumV label={t.alpha} step={0.5} min={-90} max={90} value={alpha} set={setAlpha} />
           <label class="field">
             <span>{t.machNumber}</span>
             <input inputMode="decimal" value={machText} class={machValid ? "" : "invalid"} onInput={(e) => setMachText(e.currentTarget.value)} />
@@ -491,18 +497,9 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
               </button>
               {showReCalc && (
                 <div class="subpanel">
-                  <label class="field">
-                    <span>{t.chord} [m]</span>
-                    <input type="number" step={0.01} value={chord} onInput={(e) => setChord(Number(e.currentTarget.value))} />
-                  </label>
-                  <label class="field">
-                    <span>{t.speed} [m/s]</span>
-                    <input type="number" step={0.5} value={speed} onInput={(e) => setSpeed(Number(e.currentTarget.value))} />
-                  </label>
-                  <label class="field">
-                    <span>{t.altitude} [m]</span>
-                    <input type="number" step={100} value={altitude} onInput={(e) => setAltitude(Number(e.currentTarget.value))} />
-                  </label>
+                  <NumV label={t.chord} q="len" step={0.01} min={0.001} max={100} value={chord} set={setChord} />
+                  <NumV label={t.speed} q="speed" step={0.5} min={0} max={300} value={speed} set={setSpeed} />
+                  <NumV label={t.altitude} q="alt" step={100} value={altitude} set={setAltitude} />
                   <p class="note">
                     Re = {reCalc ? fmtRe(reCalc) : "—"}, M = {machCalc != null ? num(machCalc, 3) : "—"} ({t.isaNote})
                   </p>
@@ -519,20 +516,11 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
                   </button>
                 </div>
               )}
-              <label class="field">
-                <span>Ncrit</span>
-                <input type="number" step={0.5} min={0.5} max={20} value={ncrit} onInput={(e) => setNcrit(Number(e.currentTarget.value) || 9)} />
-              </label>
+              <NumV label="Ncrit" step={0.5} min={0.5} max={20} value={ncrit} set={setNcrit} />
               <p class="group-label">{t.forcedTransition}</p>
               <div class="row2">
-                <label class="field">
-                  <span>{t.xtrUpper}</span>
-                  <input type="number" step={0.05} min={0} max={1} value={xtrU} onInput={(e) => setXtrU(Number(e.currentTarget.value))} />
-                </label>
-                <label class="field">
-                  <span>{t.xtrLower}</span>
-                  <input type="number" step={0.05} min={0} max={1} value={xtrL} onInput={(e) => setXtrL(Number(e.currentTarget.value))} />
-                </label>
+                <NumV label={t.xtrUpper} step={0.05} min={0} max={1} value={xtrU} set={setXtrU} />
+                <NumV label={t.xtrLower} step={0.05} min={0} max={1} value={xtrL} set={setXtrL} />
               </div>
               <label class="field">
                 <span>{t.frictionModel}</span>
@@ -545,13 +533,13 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
           )}
         </section>
 
-        {foil && (inv || visc) && (
+        {shown && (
           <section aria-live="polite">
             <p class="result-head">
-              {foil.name}, α = {num(alpha, 2)}°{mode === "viscous" ? `, ${conditions()}` : `, ${t.inviscidShort}`}
+              {shown.foil.name}, α = {num(shown.alpha, 2)}°, {shown.cond || t.inviscidShort}
               {busy && `. ${t.computing}`}
             </p>
-            {mode === "inviscid" && inv && (
+            {inv && (
               <dl class="readout big">
                 <dt>Cl</dt>
                 <dd>{num(inv.cl, 4)}</dd>
@@ -561,7 +549,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
                 <dd>{num(inv.cm, 4)}</dd>
               </dl>
             )}
-            {mode === "viscous" && visc && (
+            {visc && (
               <>
                 {unconverged && <p class="error">{t.notConverged}</p>}
                 <dl class={`readout big${unconverged ? " stale" : ""}`}>
@@ -595,33 +583,27 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
           <section>
             <h3>{t.polar}</h3>
             <div class="row3">
-              <label class="field">
-                <span>α {t.from}</span>
-                <input type="number" step={1} value={aFrom} onInput={(e) => setAFrom(Number(e.currentTarget.value))} />
-              </label>
-              <label class="field">
-                <span>α {t.to}</span>
-                <input type="number" step={1} value={aTo} onInput={(e) => setATo(Number(e.currentTarget.value))} />
-              </label>
-              <label class="field">
-                <span>{t.step}</span>
-                <input type="number" step={0.25} min={0.1} value={aStep} onInput={(e) => setAStep(Number(e.currentTarget.value))} />
-              </label>
+              <NumV label={`α ${t.from}`} step={1} min={-90} max={90} value={aFrom} set={setAFrom} />
+              <NumV label={`α ${t.to}`} step={1} min={-90} max={90} value={aTo} set={setATo} />
+              <NumV label={t.step} step={0.25} min={0.1} max={30} value={aStep} set={setAStep} />
             </div>
             <button class="primary" disabled={polarBusy || !reValid || !foil} onClick={runPolar}>
               {polarBusy ? t.computing : t.computePolar}
             </button>
           </section>
         )}
-        {error && <p class="error">{error}</p>}
       </aside>
 
       <div class="plots">
+        {error && <p class="error" role="alert">{apiError(t, error)}</p>}
         <div class="seg view-tabs" role="tablist">
-          <button role="tab" aria-selected={view === "point"} aria-checked={view === "point"} onClick={() => setView("point")}>
+          <button role="tab" aria-selected={view === "point"} onClick={() => setView("point")}>
             {t.operatingPoint}
           </button>
-          <button role="tab" aria-selected={view === "polar"} aria-checked={view === "polar"} onClick={() => setView("polar")}>
+          <button role="tab" aria-selected={view === "flow"} onClick={() => setView("flow")}>
+            {t.flowTab}
+          </button>
+          <button role="tab" aria-selected={view === "polar"} onClick={() => setView("polar")}>
             {t.polar} {polars.length > 0 && `(${polars.length})`}
           </button>
         </div>
@@ -632,7 +614,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
             {(visc?.supersonic || inv?.supersonic) && <p class="error">{t.supersonicWarning}</p>}
             {cpSeries.length > 0 && (
               <Plot
-                title={`${foil.name}: Cp, α = ${num(alpha, 2)}°, ${mode === "viscous" ? conditions() : t.inviscidShort + (mach > 0 ? `, M = ${num(mach, 2)}` : "")}`}
+                title={`${pf!.name}: Cp, α = ${num(shown!.alpha, 2)}°, ${shown!.cond || t.inviscidShort + (shown!.mach > 0 ? `, M = ${num(shown!.mach, 2)}` : "")}`}
                 height={320}
                 invertY
                 xLabel="x/c"
@@ -640,7 +622,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
                 series={cpSeries}
               />
             )}
-            {mode === "viscous" && visc && (
+            {visc && (
               <>
                 <div class="seg bl-tabs" role="radiogroup" aria-label={t.boundaryLayer}>
                   {(Object.keys(blLabel) as BlQty[]).map((q) => (
@@ -650,7 +632,7 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
                   ))}
                 </div>
                 <Plot
-                  title={`${foil.name}: ${t.boundaryLayer} ${blLabel[blQty]}, α = ${num(alpha, 2)}°, ${conditions()}`}
+                  title={`${pf!.name}: ${t.boundaryLayer} ${blLabel[blQty]}, α = ${num(shown!.alpha, 2)}°, ${shown!.cond}`}
                   height={260}
                   xLabel="x/c"
                   yLabel={blLabel[blQty]}
@@ -661,6 +643,8 @@ export function AirfoilWorkspace({ t }: { t: Strings }) {
             )}
           </>
         )}
+
+        {view === "flow" && foil && <FlowView t={t} foil={foil} alpha={alpha} active={active} />}
 
         {view === "polar" && (
           <>

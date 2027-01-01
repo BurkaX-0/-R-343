@@ -310,7 +310,7 @@ impl Vlm {
             out.cdv += c.cd * chord * width;
             out.span_cd.push(c.cd);
             out.span_cl_max.push(c.cl_max);
-            out.span_stalled.push(r.span_cl[j] > c.cl_max);
+            out.span_stalled.push(r.span_cl[j] > c.cl_max || r.span_cl[j] < c.cl_min);
             out.span_re.push(re);
             out.clipped |= c.clipped;
         }
@@ -343,6 +343,41 @@ pub(super) fn ring_velocity(r: &[V3; 4], te: bool, p: V3) -> V3 {
     }
     v
 }
+
+/// `ring_velocity`, sonlu çekirdekli (Vatistas n = 2). Başka yüzeyin
+/// girdapları için: iz bacakları kontrol noktasının dibinden geçince ayrık
+/// girdabın tekil hızı yerine sürekli girdap tabakasınınkine yakın değer verir
+/// (AVL de farklı bileşenler arasında çekirdek kullanır).
+pub(super) fn ring_velocity_core(r: &[V3; 4], te: bool, p: V3) -> V3 {
+    let w = sub(r[1], r[0]);
+    let rc = CORE * w[1].hypot(w[2]);
+    let rc4 = rc.powi(4);
+    let damp = |d2: f64| d2 / (d2 * d2 + rc4).sqrt().max(1e-300);
+    let seg = |a: V3, b: V3| -> V3 {
+        let r0 = sub(b, a);
+        let l2 = dot(r0, r0);
+        if l2 < 1e-30 {
+            return [0.0; 3];
+        }
+        let c = cross(sub(p, a), sub(p, b));
+        scale(segment(p, a, b), damp(dot(c, c) / l2))
+    };
+    let mut v = add(seg(r[0], r[1]), add(seg(r[1], r[2]), seg(r[3], r[0])));
+    if te {
+        let ex = [1.0, 0.0, 0.0];
+        let leg = |a: V3| {
+            let c = cross(ex, sub(p, a));
+            scale(semi_infinite(p, a, ex), damp(dot(c, c)))
+        };
+        v = add(v, sub(leg(r[2]), leg(r[3])));
+    } else {
+        v = add(v, seg(r[2], r[3]));
+    }
+    v
+}
+
+/// Çekirdek yarıçapı / halka açıklığı
+pub(super) const CORE: f64 = 0.5;
 
 #[cfg(test)]
 mod tests {
