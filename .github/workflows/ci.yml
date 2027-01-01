@@ -123,4 +123,8 @@ jobs:
           sha256sum *.exe *.deb *.rpm | tee SHA256SUMS.txt
           # Notlar: CHANGELOG.md'de bu sürümün bölümü
           awk -v v="## $v" 'index($0, v)==1 {on=1; next} /^## /{on=0} on' ../src/CHANGELOG.md > ../notes.md
-          gh release create "$GITHUB_REF_NAME" *.exe *.deb *.rpm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --prerelease --title "ΓR-343 $v (beta)" --notes-file ../notes.md
+          # Sürüm sayfası web'den açıldıysa dosyalar ona eklenir
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "ΓR-343 $v (beta)" --notes-file ../notes.md
+          gh release upload "$GITHUB_REF_NAME" *.exe *.deb *.rpm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "ΓR-343 $v (beta)" --notes-file ../notes.md
