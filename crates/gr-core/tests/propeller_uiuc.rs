@@ -33,16 +33,17 @@ fn errors(name: &str, d: f64, p: f64, fam: Family, rpm: u32) -> [f64; 4] {
 fn generic_blades_match_uiuc() {
     use Family::*;
     let mut bad = vec![];
-    // 11x5.5 ve 9x4.5 bağımsız sınama: yalnız çap × hatveyle güç hatası %16'ya
-    // çıkabiliyor; arayüz bu yüzden ±%15 belirsizlik ve durağan kalibrasyon gösterir.
-    // Kesit 10x5, 10x7 ve 10x4.7'ye uyduruldu; diğerleri bağımsız sınama
+    // Bu boyutlar ailede ölçülmüş ve kesitleri kendilerine uydurulmuştur; sınama
+    // tablonun bozulmadığını denetler. Görülmemiş boyutta hata: `between_measured_sizes`
+    // ve examples/prop_fit.rs (beş katlı çapraz doğrulama, 137 pervane:
+    // durağan itki %5.7, güç %7.7; uçuşta %5.6 ve %7.6).
     for (n, d, p, f, rpm, lim) in [
-        ("apce_10x5", 10.0, 5.0, Electric, 6005, 0.11),
+        ("apce_10x5", 10.0, 5.0, Electric, 6005, 0.07),
         ("apce_10x7", 10.0, 7.0, Electric, 6015, 0.08),
-        ("apce_9x4.5", 9.0, 4.5, Electric, 6018, 0.10),
-        ("apce_11x5.5", 11.0, 5.5, Electric, 6000, 0.16),
+        ("apce_9x4.5", 9.0, 4.5, Electric, 6018, 0.05),
+        ("apce_11x5.5", 11.0, 5.5, Electric, 6000, 0.04),
         ("apcsf_10x4.7", 10.0, 4.7, SlowFly, 6023, 0.05),
-        ("apcsf_11x4.7", 11.0, 4.7, SlowFly, 6004, 0.10),
+        ("apcsf_11x4.7", 11.0, 4.7, SlowFly, 6004, 0.06),
     ] {
         let e = errors(n, d, p, f, rpm);
         println!("{n:14} CT0 %{:.1} CP0 %{:.1} süpürme CT {:.3} CP {:.3}", e[0] * 100.0, e[1] * 100.0, e[2], e[3]);
@@ -69,13 +70,12 @@ fn static_calibration_and_table() {
     assert!(q.solve(0.0, 6000.0, &air).ct == 0.09);
 }
 
-/// Uçuşta (en iyi verime dek) yalnız çap × hatveyle bağıl hata, uydurmada
-/// kullanılmayan üç pervane. En kötüsü 11x5.5: itki ≈ %+19, güç ≈ %+13.
+/// Uçuşta (en iyi verime dek) ölçülmüş boyutlarda noktasal hata
 #[test]
-fn held_out_props_in_flight() {
+fn measured_sizes_in_flight() {
     use Family::*;
     let air = Air { rho: 1.18, mu: 1.83e-5, a: 345.0 };
-    for (n, d, p, f, rpm, lim) in [("apce_9x4.5", 9.0, 4.5, Electric, 6018, 0.13), ("apce_11x5.5", 11.0, 5.5, Electric, 6000, 0.20), ("apcsf_11x4.7", 11.0, 4.7, SlowFly, 6004, 0.07)] {
+    for (n, d, p, f, rpm, lim) in [("apce_9x4.5", 9.0, 4.5, Electric, 6018, 0.08), ("apce_11x5.5", 11.0, 5.5, Electric, 6000, 0.08), ("apcsf_11x4.7", 11.0, 4.7, SlowFly, 6004, 0.08)] {
         let q = Propeller::generic(n, d * 0.0254, p * 0.0254, 2, f, 1.0);
         let sw = csv(&format!("{n}_J_{rpm}rpm"));
         let top = sw.iter().max_by(|a, b| (a[0] * a[1] / a[2]).total_cmp(&(b[0] * b[1] / b[2]))).unwrap()[0];
@@ -136,4 +136,31 @@ fn impossible_calibration_is_rejected() {
     assert!(q.calibrate(6000.0, 5.0, 1.0, &air).is_none());
     let s = q.solve(0.0, 6000.0, &air);
     assert!(s.thrust == r.thrust && s.power == r.power, "başarısız kalibrasyon pervaneyi değiştirmemeli");
+}
+
+/// Ölçülen iki boyutun arasında sonuç ani sıçramaz; bütün aileler geniş boyut
+/// aralığında makul kalır (verim < 1, güç momentum sınırının üstünde).
+#[test]
+fn between_measured_sizes() {
+    let air = Air { rho: 1.225, mu: 1.79e-5, a: 340.3 };
+    for fam in Family::ALL {
+        for d in [4.0, 8.0, 10.0, 13.0, 18.0, 28.0] {
+            let mut last: Option<PropPoint> = None;
+            for k in 0..=40 {
+                let pd = 0.35 + 0.015 * k as f64;
+                let q = Propeller::generic("", d * 0.0254, d * pd * 0.0254, 2, fam, 1.0);
+                let rpm = 60000.0 / d;
+                let s = q.solve(0.0, rpm, &air);
+                let fm = s.ct.powf(1.5) / ((std::f64::consts::PI / 2.0).sqrt() * s.cp);
+                assert!(s.ct > 0.02 && fm < 0.85 && fm > 0.2, "{fam:?} {d} {pd} CT {} FM {fm}", s.ct);
+                let f = q.solve(0.5 * pd * rpm / 60.0 * q.diameter, rpm, &air);
+                assert!(f.eta < 0.9, "{fam:?} {d} {pd} {}", f.eta);
+                if let Some(l) = last {
+                    assert!((s.ct / l.ct - 1.0).abs() < 0.13 && (s.cp / l.cp - 1.0).abs() < 0.16, "{fam:?} {d} {pd} {} {} / {} {}", l.ct, s.ct, l.cp, s.cp);
+                }
+                last = Some(s);
+            }
+        }
+    }
+    assert!(Propeller::is_measured(Family::Electric, 0.254, 0.127, 2) && !Propeller::is_measured(Family::Electric, 0.26, 0.127, 2));
 }

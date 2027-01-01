@@ -1,4 +1,5 @@
 //! Elektrikli itki sistemi: pervane + motor + ESC + batarya eşleştirme.
+mod blades;
 pub mod copter;
 pub mod electric;
 pub mod mission;

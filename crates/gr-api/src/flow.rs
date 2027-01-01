@@ -119,21 +119,29 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
             }
             let g = Gas::air(atm.density, atm.dynamic_viscosity, atm.temperature);
             let h = surface_heat(&f, &r, a.speed, a.chord, &g);
-            let mean = |s: &[[f64; 2]]| -> f64 {
+            // Yüzey boyunca (yay uzunluğu) ortalama; y, profilin o yüzünden okunur
+            let le = (0..f.x.len()).min_by(|&i, &j| f.x[i].total_cmp(&f.x[j])).unwrap_or(0);
+            let y_at = |upper: bool, x: f64| -> f64 {
+                let r = if upper { 0..le } else { le..f.x.len() - 1 };
+                r.into_iter()
+                    .find(|&i| (f.x[i] - x) * (f.x[i + 1] - x) <= 0.0 && f.x[i] != f.x[i + 1])
+                    .map_or(0.0, |i| f.y[i] + (x - f.x[i]) / (f.x[i + 1] - f.x[i]) * (f.y[i + 1] - f.y[i]))
+            };
+            let mean = |s: &[[f64; 2]], upper: bool| -> (f64, f64) {
                 let (mut q, mut l) = (0.0, 0.0);
                 for w in s.windows(2) {
-                    let d = (w[1][0] - w[0][0]).abs();
+                    let d = (w[1][0] - w[0][0]).hypot(y_at(upper, w[1][0]) - y_at(upper, w[0][0]));
                     q += 0.5 * (w[0][1] + w[1][1]) * d;
                     l += d;
                 }
-                if l > 0.0 { q / l } else { 0.0 }
+                (if l > 0.0 { q / l } else { 0.0 }, l)
             };
-            let (mu, ml) = (mean(&h[0]), mean(&h[1]));
-            // Birim açıklıkta ısı kaybı [W/m] (düz kiriş yaklaşımıyla)
+            let ((mu, su), (ml, sl)) = (mean(&h[0], true), mean(&h[1], false));
+            // Birim açıklıkta ısı kaybı [W/m]
             let tinf = atm.temperature - 273.15;
             // Türbülanslı/laminer ortalama geri kazanım ≈ 0.87
             let trec = tinf + 0.87 * a.speed * a.speed / (2.0 * g.cp);
-            let loss = a.surface_temp.filter(|t| t.is_finite()).map(|t| (mu + ml) * a.chord * (t - trec));
+            let loss = a.surface_temp.filter(|t| t.is_finite()).map(|t| (mu * su + ml * sl) * a.chord * (t - trec));
             Ok(json!({"re": re, "airTemp": tinf, "recoveryTemp": trec, "upper": h[0], "lower": h[1], "meanUpper": mu, "meanLower": ml, "nose": h[0].first().map(|q| q[1]),
                 "xtrUpper": r.xtr_upper, "xtrLower": r.xtr_lower, "loss": loss, "k": g.k}))
         }

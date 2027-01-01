@@ -4,7 +4,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let f = if let Some(p) = a[1].strip_prefix("file:") { gr_core::airfoil::io::parse_dat(&std::fs::read_to_string(p).unwrap()).unwrap() } else { db::get(&a[1]).unwrap().airfoil().normalized().repanel(160) };
     let mut o = ViscousOptions::new(a[2].parse().unwrap());
-    o.cffac = 1.0;
+    o.cffac = 1.0.into();
     let al: Vec<f64> = a[3..].iter().map(|v| v.parse().unwrap()).collect();
     let r = solve_polar(&f, &al, &o).pop().unwrap().unwrap();
     println!("Cl={:.4} conv={}", r.cl, r.converged);

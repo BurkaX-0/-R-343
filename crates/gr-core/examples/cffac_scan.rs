@@ -3,7 +3,7 @@ use gr_core::bl::march::{march, BlParams, Start};
 fn main() {
     for k in 0..9 {
         let f = 1.0 + 0.02 * k as f64;
-        let p = BlParams { nu: 1e-7, ncrit: 9.0, cffac: f };
+        let p = BlParams { nu: 1e-7, ncrit: 9.0, cffac: gr_core::bl::closure::Cal { cf: f, gb: 0.90 } };
         let x: Vec<f64> = (0..500).map(|i| 1e-3 * (1e3f64).powf(i as f64 / 499.0)).collect();
         let ue = vec![1.0; x.len()];
         let rex0 = x[0] / p.nu;

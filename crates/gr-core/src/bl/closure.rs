@@ -18,14 +18,28 @@ pub const GBCON: f64 = 0.75;
 pub const DLCON: f64 = 0.9;
 pub const CTRCON: f64 = 1.8;
 pub const CTRCEX: f64 = 3.3;
-pub const CTCON: f64 = 0.5 / (GACON * GACON * GBCON);
 
-/// Türbülanslı Cf çarpanı, deneye kalibre edilmiş (geçici, profil rüzgâr
-/// tüneli verisiyle kesinleşecek). Düz levhada: yerel Cf White (2006)
-/// bağıntısına %−4.9…−1.3, toplam sürükleme Kármán–Schoenherr'e %+1.9.
-pub const CFFAC_CALIBRATED: f64 = 1.10;
+/// Kalibre edilebilen türbülans sabitleri
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cal {
+    /// Cf çarpanı (XFOIL'deki CFFAC)
+    pub cf: f64,
+    /// G–β eğrisi G = 6.7·√(1 + gb·β): yalnız basınç gradyanında etkili;
+    /// büyüdükçe türbülanslı ayrılma öne gelir ve Cl max düşer
+    pub gb: f64,
+}
+impl From<f64> for Cal {
+    fn from(cf: f64) -> Cal {
+        Cal { cf, gb: GBCON }
+    }
+}
+/// Deneye kalibre. `cf`: düz levhada yerel Cf White (2006) bağıntısına
+/// %−5.5…−1.9, toplam sürükleme Kármán–Schoenherr'e %+1.2. `gb`: NACA TR 824
+/// (Re 9·10⁶) ve UIUC LSAT (E387, Clark-Y, Re 1–3·10⁵) Cl max değerleriyle
+/// birlikte seçildi; 0.75'te Cl max ortalama %18 (TR 824) yüksekti.
+pub const CFFAC_CALIBRATED: Cal = Cal { cf: 1.10, gb: 0.90 };
 /// XFOIL 6.99 ile aynı sonuç için
-pub const CFFAC_XFOIL: f64 = 1.0;
+pub const CFFAC_XFOIL: Cal = Cal { cf: 1.0, gb: GBCON };
 
 /// Laminer H*(Hk)
 pub fn hs_lam(hk: f64) -> f64 {
@@ -85,46 +99,46 @@ pub fn hs_turb(hk: f64, rt: f64) -> f64 {
 
 /// Türbülanslı Cf(Hk, Re_θ) — Swafford profillerine uydurulmuş bağıntı
 pub fn cf_turb(hk: f64, rt: f64) -> f64 {
-    cf_turb_f(hk, rt, 1.0)
+    cf_turb_f(hk, rt, CFFAC_XFOIL)
 }
 
 /// `cffac`: kalibrasyon çarpanı (XFOIL'deki CFFAC; 1.0 = XFOIL uyumlu)
-pub fn cf_turb_f(hk: f64, rt: f64, cffac: f64) -> f64 {
+pub fn cf_turb_f(hk: f64, rt: f64, cffac: Cal) -> f64 {
     cf_turb_m(hk, rt, 0.0, cffac)
 }
 
 /// Sıkıştırılabilir türbülanslı Cf: Fc = √(1+0.2M²) ile (Coles bağıntısı)
-pub fn cf_turb_m(hk: f64, rt: f64, msq: f64, cffac: f64) -> f64 {
+pub fn cf_turb_m(hk: f64, rt: f64, msq: f64, cffac: Cal) -> f64 {
     let fc = (1.0 + 0.2 * msq).sqrt();
     let grt = (rt / fc).ln().max(3.0);
     let gex = -1.74 - 0.31 * hk;
     let arg = (-1.33 * hk).max(-20.0);
     let thk = (4.0 - hk / 0.875).tanh();
-    (cffac * 0.3 * arg.exp() * (grt / std::f64::consts::LN_10).powf(gex) + 1.1e-4 * (thk - 1.0)) / fc
+    (cffac.cf * 0.3 * arg.exp() * (grt / std::f64::consts::LN_10).powf(gex) + 1.1e-4 * (thk - 1.0)) / fc
 }
 
 /// Normalize duvar kayma hızı Us
-pub fn us(hs: f64, hk: f64, h: f64) -> f64 {
-    0.5 * hs * (1.0 - (hk - 1.0) / (GBCON * h))
+pub fn us(hs: f64, hk: f64, h: f64, gb: f64) -> f64 {
+    0.5 * hs * (1.0 - (hk - 1.0) / (gb * h))
 }
 
 /// Denge √Cτ (Cτ_EQ^½); `wake` için GCC düzeltmesi yok
-pub fn cq(hs: f64, hk: f64, h: f64, rt: f64, wake: bool) -> f64 {
-    let u = us(hs, hk, h).min(if wake { 0.99995 } else { 0.98 });
+pub fn cq(hs: f64, hk: f64, h: f64, rt: f64, wake: bool, gb: f64) -> f64 {
+    let u = us(hs, hk, h, gb).min(if wake { 0.99995 } else { 0.98 });
     let hkb = hk - 1.0;
     let hkc = if wake { hk - 1.0 } else { (hk - 1.0 - 18.0 / rt).max(0.01) };
-    (CTCON * hs * hkb * hkc * hkc / ((1.0 - u) * h * hk * hk)).sqrt()
+    (0.5 / (GACON * GACON * gb) * hs * hkb * hkc * hkc / ((1.0 - u) * h * hk * hk)).sqrt()
 }
 
 /// Türbülanslı 2CD/H*: duvar + dış tabaka + laminer gerilme katkısı.
 /// `s` = √Cτ.
-pub fn di_turb(hk: f64, rt: f64, hs: f64, h: f64, s: f64, cffac: f64) -> f64 {
+pub fn di_turb(hk: f64, rt: f64, hs: f64, h: f64, s: f64, cffac: Cal) -> f64 {
     di_turb_m(hk, rt, hs, h, s, cffac, 0.0)
 }
 
 /// `di_turb`, sıkıştırılabilir Cf ile
-pub fn di_turb_m(hk: f64, rt: f64, hs: f64, h: f64, s: f64, cffac: f64, msq: f64) -> f64 {
-    let u = us(hs, hk, h).min(0.98);
+pub fn di_turb_m(hk: f64, rt: f64, hs: f64, h: f64, s: f64, cffac: Cal, msq: f64) -> f64 {
+    let u = us(hs, hk, h, cffac.gb).min(0.98);
     let cf = cf_turb_m(hk, rt, msq, cffac);
     // duvar katkısı, düşük Hk'de yumuşatılmış
     let hmin = 1.0 + 2.1 / rt.ln();

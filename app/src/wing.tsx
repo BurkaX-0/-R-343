@@ -413,6 +413,7 @@ export function WingWorkspace({ t, active, rows, setRows }: { t: Strings; active
           {groundOn && (
             <NumV label={t.groundHeight} q="len" step={0.05} min={0.01} max={1000} value={groundH} set={setGroundH} />
           )}
+          {res?.warnings.includes("polar_missing") && <p class="error">{t.polarMissing}</p>}
           {res?.warnings.includes("llt_ignores_beta_ground") && <p class="error">{t.lltIgnoresBeta}</p>}
         </section>
 

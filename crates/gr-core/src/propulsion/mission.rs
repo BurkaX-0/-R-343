@@ -91,12 +91,22 @@ fn wing_power(ac: &Aircraft, pw: &Power, v: f64, rate: f64, air: &Air, soc: f64)
     pw.drive.at_thrust(v, need / n, pw.ambient_c, air, &pw.battery, soc, pw.avionics_w).map(|o| o.0.p_batt * n + pw.avionics_w)
 }
 
-pub fn fly(veh: &Vehicle, bat: &Battery, phases: &[Phase], air: &Air, start_soc: f64) -> Vec<PhaseResult> {
+/// `air_at(h)`: kalkış noktasının `h` metre üstündeki hava; her faz orta
+/// yüksekliğindeki havayla çözülür.
+pub fn fly(veh: &Vehicle, bat: &Battery, phases: &[Phase], air_at: &dyn Fn(f64) -> Air, start_soc: f64) -> Vec<PhaseResult> {
     let mut out = Vec::new();
     let mut soc = start_soc;
     let ac = ac_with_lift(veh);
-    let v_tr = 1.2 * ac.v_stall(air.rho);
+    let mut h = 0.0;
     for ph in phases {
+        let dh = match *ph {
+            Phase::Hover { time, climb } => climb * time,
+            Phase::Climb { rate, height, .. } => height.abs() * rate.signum(),
+            _ => 0.0,
+        };
+        let air = &air_at(h + 0.5 * dh);
+        h += dh;
+        let v_tr = 1.2 * ac.v_stall(air.rho);
         let blank = PhaseResult { time: 0.0, distance: 0.0, energy_wh: 0.0, power: 0.0, power_max: 0.0, soc_end: soc, v_batt_min: f64::INFINITY, i_max: 0.0, status: "ok" };
         let mut run = Run { bat, soc, r: blank };
         // Güç, SoC %1 değişince yeniden çözülür; batarya ≤ 5 s adımlarla ilerler
@@ -249,7 +259,7 @@ mod tests {
         let (ac, pw, c, air) = setup();
         let veh = Vehicle { ac: &ac, fwd: &pw, lift: Some(&c), lift_cda: 0.004 };
         let ph = [Phase::Hover { time: 20.0, climb: 2.0 }, Phase::TransitionOut, Phase::Cruise { v: 18.0, time: 600.0 }, Phase::TransitionBack, Phase::Hover { time: 30.0, climb: -1.0 }];
-        let r = fly(&veh, &pw.battery, &ph, &air, 1.0);
+        let r = fly(&veh, &pw.battery, &ph, &|_| air, 1.0);
         assert_eq!(r.len(), 5, "{r:#?}");
         assert!(r.iter().all(|p| p.status == "ok"), "{r:#?}");
         assert!(r[0].power > 3.0 * r[2].power, "askı {} seyir {}", r[0].power, r[2].power);
@@ -260,12 +270,12 @@ mod tests {
         let v = e / (ds * 10.0 * pw.battery.energy_factor()) / 6.0;
         assert!(v > 3.5 && v < 4.2, "{v}");
         // Çok uzun görev bataryayı bitirir ve orada durur
-        let r = fly(&veh, &pw.battery, &[Phase::Cruise { v: 18.0, time: 1e5 }, Phase::Hover { time: 10.0, climb: 0.0 }], &air, 1.0);
+        let r = fly(&veh, &pw.battery, &[Phase::Cruise { v: 18.0, time: 1e5 }, Phase::Hover { time: 10.0, climb: 0.0 }], &|_| air, 1.0);
         assert!(r.len() == 1 && r[0].status == "battery");
         // Askıda boşalma süresi: enerji / güç ile uyumlu (adım boyu hatası yok)
-        let r = fly(&veh, &pw.battery, &[Phase::Hover { time: 36000.0, climb: 0.0 }], &air, 0.5)[0];
+        let r = fly(&veh, &pw.battery, &[Phase::Hover { time: 36000.0, climb: 0.0 }], &|_| air, 0.5)[0];
         assert!((r.energy_wh / (0.5 * pw.battery.energy_wh() * pw.battery.energy_factor()) - 0.93).abs() < 0.08, "{r:?}");
-        let r = fly(&veh, &pw.battery, &[Phase::Cruise { v: 5.0, time: 10.0 }], &air, 1.0);
+        let r = fly(&veh, &pw.battery, &[Phase::Cruise { v: 5.0, time: 10.0 }], &|_| air, 1.0);
         assert_eq!(r[0].status, "stall");
     }
 
@@ -310,10 +320,23 @@ mod tests {
         pw.battery.r_cell = 0.004;
         c.battery.r_cell = 0.004;
         let veh = Vehicle { ac: &ac, fwd: &pw, lift: Some(&c), lift_cda: 0.0 };
-        let r = fly(&veh, &pw.battery, &[Phase::TransitionOut], &air, 1.0)[0];
+        let r = fly(&veh, &pw.battery, &[Phase::TransitionOut], &|_| air, 1.0)[0];
         let hover = c.rotor_state(6.0 * G, 0.0, 0.0, &air, 1.0, 0.0).unwrap().0.p_batt * 4.0;
         let alone = pw.full(0.0, &air, 1.0).unwrap().0.p_batt;
         assert!(r.status == "ok" && r.power_max < hover + alone, "{} {}", r.power_max, hover + alone);
         assert!((r.power * r.time / 3600.0 - r.energy_wh).abs() < 1e-9);
+    }
+
+    /// Tırmanıştan sonraki seyir, ince havada çözülür
+    #[test]
+    fn density_follows_the_climb() {
+        let (ac, pw, _, air) = setup();
+        let veh = Vehicle { ac: &ac, fwd: &pw, lift: None, lift_cda: 0.0 };
+        let ph = [Phase::Climb { v: 18.0, rate: 2.0, height: 1000.0 }, Phase::Cruise { v: 18.0, time: 60.0 }];
+        let at = |h: f64| Air { rho: air.rho * (1.0 - 0.09 * h / 1000.0), ..air };
+        let r = fly(&veh, &pw.battery, &ph, &at, 1.0);
+        let one = fly(&veh, &pw.battery, &ph[1..], &|_| at(1000.0), r[0].soc_end);
+        let low = fly(&veh, &pw.battery, &ph[1..], &|_| air, r[0].soc_end);
+        assert!((r[1].power / one[0].power - 1.0).abs() < 1e-9 && (r[1].power / low[0].power - 1.0).abs() > 1e-3);
     }
 }

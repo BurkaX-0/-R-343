@@ -23,7 +23,7 @@ fn polar(name: &str) -> Vec<[f64; 7]> {
 #[test]
 fn viscous_polars_match_xfoil() {
     let mut o = ViscousOptions::new(1e6);
-    o.cffac = 1.0;
+    o.cffac = 1.0.into();
     // "s0012": sivri firar kenarı, bizim panellememiz, XFOIL aynı düğümlerle
     for f in ["0012", "2412", "s0012"] {
         let file = if f.starts_with('s') { format!("{DATA}/{f}.dat") } else { format!("{DATA}/n{f}.dat") };
@@ -74,7 +74,7 @@ fn friction_drag_matches_xfoil_dump() {
     let xf = integ(&rows[..=ile]) + integ(&rows[ile..]);
     let foil = parse_dat(&std::fs::read_to_string(format!("{DATA}/n0012.dat")).unwrap()).unwrap();
     let mut o = ViscousOptions::new(1e6);
-    o.cffac = 1.0;
+    o.cffac = 1.0.into();
     let r = gr_core::airfoil::viscous::solve_viscous(&foil, 0.0, &o).unwrap();
     println!("Cdf ΓR {:.5}  XFOIL döküm {:.5}", r.cdf, xf);
     assert!((r.cdf - xf).abs() / xf < 0.01);
@@ -89,7 +89,7 @@ fn low_reynolds_polars_match_xfoil() {
         let foil = parse_dat(&std::fs::read_to_string(format!("{DATA}/n{f}.dat")).unwrap()).unwrap();
         let refp = polar(&format!("lr_{f}_{re}.txt"));
         let mut o = ViscousOptions::new(re.parse().unwrap());
-        o.cffac = 1.0;
+        o.cffac = 1.0.into();
         let alphas: Vec<f64> = refp.iter().map(|r| r[0]).collect();
         for (r, x) in solve_polar(&foil, &alphas, &o).iter().zip(&refp) {
             let r = r.as_ref().unwrap();
@@ -112,7 +112,7 @@ fn e387_matches_xfoil() {
     for re in ["2e5", "3e5"] {
         let refp = polar(&format!("vpol_e387_{re}.txt"));
         let mut o = ViscousOptions::new(re.parse().unwrap());
-        o.cffac = 1.0;
+        o.cffac = 1.0.into();
         let alphas: Vec<f64> = refp.iter().map(|r| r[0]).collect();
         for (r, x) in solve_polar(&foil, &alphas, &o).iter().zip(&refp) {
             let r = r.as_ref().unwrap();
@@ -137,7 +137,7 @@ fn compressible_viscous_matches_xfoil() {
     ];
     for (m, pts) in refs {
         let mut o = ViscousOptions::new(1e6);
-        o.cffac = 1.0;
+        o.cffac = 1.0.into();
         o.mach = m;
         let alphas: Vec<f64> = pts.iter().map(|p| p.0).collect();
         for (r, x) in solve_polar(&foil, &alphas, &o).iter().zip(&pts) {

@@ -39,14 +39,15 @@ const currentGroup = () => {
 // Dosyadan ya da eski kayıttan gelen değerler varsayılanın biçimine uydurulur:
 // eksik alan varsayılandan tamamlanır, türü uymayan atılır. Arayüz böylece
 // bozuk dosyayla çökmez.
+const FAMILIES = ["electric", "slowfly", "apcsp", "apccf", "apc29ff", "ance", "grcp", "grcsp", "grsn", "gwsdd", "gwssf", "kavfk", "kyosho", "ma", "mae", "magf", "mas", "zin"];
 const ENUMS: Record<string, string[]> = {
   "airfoil.source": ["naca", "lib", "file"],
   "airfoil.mode": ["inviscid", "viscous"],
   "flow.layer": ["speed", "pressure", "temperature"],
   "plane.view.color": ["dcp", "heat"],
   "wing.method": ["vlm", "vlm_visc", "llt"],
-  "fwd.prop.family": ["electric", "slowfly"],
-  "lift.prop.family": ["electric", "slowfly"],
+  "fwd.prop.family": FAMILIES,
+  "lift.prop.family": FAMILIES,
   "bat.chemistry": ["lipo", "lihv", "liion"],
   "perf.aero.source": ["aircraft", "manual"],
   "plane.fuse.roundness": ["round", "soft", "box"],

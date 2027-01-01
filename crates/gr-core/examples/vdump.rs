@@ -4,7 +4,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let f = parse_dat(&std::fs::read_to_string(&a[1]).unwrap()).unwrap();
     let mut o = ViscousOptions::new(1e6);
-    o.cffac = 1.0;
+    o.cffac = 1.0.into();
     let al: f64 = a[2].parse().unwrap();
     let r = solve_polar(&f, &[0.0, al / 2.0, al], &o).pop().unwrap().unwrap();
     println!("Cl={:.4} Cd={:.5} conv={}", r.cl, r.cd, r.converged);

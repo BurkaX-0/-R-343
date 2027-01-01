@@ -3,7 +3,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let f = parse_dat(&std::fs::read_to_string(&a[1]).unwrap()).unwrap();
     let mut o = ViscousOptions::new(a[2].parse().unwrap());
-    o.cffac = 1.0;
+    o.cffac = 1.0.into();
     let r = solve_viscous(&f, a[3].parse().unwrap(), &o).unwrap();
     println!("conv={} Cd={:.5}", r.converged, r.cd);
     let s = &r.upper;

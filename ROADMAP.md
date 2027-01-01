@@ -126,20 +126,25 @@ Her faz küçük görevlere bölünür → önce test → kod → doğrulama →
 - [x] Multirotor (Faz 6), performans (Faz 7), quadplane görevi (Faz 8), DXF/XYZ, yazdır/PDF, proje dosyası, geri al/yinele, ABD birimleri (Faz 9)
 - [x] Taslak sürüm iş akışı ve tanıtım sayfası (`docs/`) (Faz 10)
 
-Kararlar (araştırma özetleri): pervane ölçüm veritabanı gömülmez, kullanıcı tablo yapıştırabilir; Peukert yok; enerji katsayısı 0.92 beş ölçülmüş uçuştan; ESC kısmi gaz kaybı 0.25·(1−d)² aynı uçuşlara göre seçildi (bağımsız kanıt değildir); 3B panel yöntemi ertelendi.
+Kararlar (araştırma özetleri): pervane ölçüm tabloları gömülmez, yalnız onlara uydurulmuş sabitler; Peukert yok; enerji katsayısı 0.92 beş ölçülmüş uçuştan; ESC kısmi gaz kaybı 0.37·(1−d)², T-Motor MN3508 tezgâh tablosundan; 3B panel yöntemi ertelendi.
 
 - [x] Akış ve ısı görünümü: profil çevresinde hız/basınç/sıcaklık alanı (panel çözümü; içeride hız 0, yüzeyde |V| = |γ| ile denetlendi), yüzey ısı taşınım katsayısı (düz levha ve durma noktası bağıntılarıyla %1–3), 3B akış çizgileri, kuyruk dihedrali (V-kuyruk)
 - [x] Bağımsız denetim (3 inceleme): 30'dan çok hata bulunup düzeltildi; ayrıntılar testlerde. Önemlileri: yatay kuyruk dikey kuyruğun ortasından geçince kararlılık ağa göre zıplıyordu; kanat iz düzlemindeki kuyruk; bozuk girdi uygulamayı kapatıyordu; ESC direnci gerilimi düşürmüyordu; hız zarfı arka tarafta kesiliyordu; eksi işaretli sayı girişi kayboluyordu
 
+- [x] Hata payı çalışması (2027-01-01):
+  - Pervane: UIUC Vol. 1–2'nin 149 pervanesine ayrı kesit sabitleri, 18 aile; ara boyutlarda uzaklık ağırlıklı ara değer. Ölçülmüş boyutta %1–4, görülmemiş boyutta ortalama itki %6, güç %8
+  - Cl max: G–β sabiti 0.75 → 0.90 (kalibre mod). TR 824'te ortalama sapma %18 → %8; UIUC düşük Re'de tutunma kaybı ±%5
+  - Kanat ilk kez rüzgâr tüneliyle karşılaştırıldı (TN 1270)
+  - Polar tablosu: takılan açıda erken vazgeçip son noktayı Cl max sayma hatası düzeldi; S1223 (Re 5e5) çözülüyor; açı aralığı −12°'ye dek; eksik Re için uyarı
+  - Görev her fazı kendi yüksekliğindeki havayla çözer; uç Mach sürüklemesi; ısı ortalaması yay uzunluğuyla; uyarılarda °F
+
 Açık:
-- Kamburlu profil polarları −6°'de bitiyor: kamburlu kuyruğun negatif tutunma kaybı görülmez
-- Çok düşük Re + yüksek kamburda (E423, Re 8e4) viskoz çözüm yakınsamıyor; bazı profillerde süre uzun
-- Pervane: uç Mach > 0.8'de sürükleme artışı modellenmez; ileri uçuşta durağan kalibrasyon her zaman iyileştirmez
-- Görev tek hava yoğunluğu kullanır
+- Taşıma eğimi ölçülenden %2–8 fazla (XFOIL sınıfı yöntemlerin bilinen sapması); kalın köklü kanatta CL max %19'a dek fazla; ince profilde (NACA 0009) Cl max %25 fazla
+- E423, S1223, FX 63-137 Re < 10⁵'te yakınsamıyor; bir üst Re kullanılıp uyarı verilir. GOE 417a çoğu Re'de çözülemiyor
+- Pervane: ileri uçuşta durağan kalibrasyon her zaman iyileştirmez; 19 inçten büyük pervane ölçümü yok
+- Dikey tırmanışta gövde sürüklemesi yok; pervane arama, girilmiş ölçüm tablosunu kullanmaz
 - Akış alanı viskoz değildir; su damlacığı ve buz modellenmez
-- Kanat ve uçak için rüzgâr tüneli doğrulaması; bir motor + pervane test düzeneği ölçümü
-- Yalnız çap × hatveyle multirotor gücü −%22…+%11: %5 hedefinin dışında, durağan kalibrasyonla iyileşir
-- UIUC tabloları web aracından aktarıldı; özgün dosyalarla bir kez karşılaştırılmalı
+- Multirotor gücü −%19…+%17: kalan fark bilinmeyen motor sabitleri, aviyonik tüketimi ve pervane markası; motor + pervane test düzeneği ölçümü gerekli
 - DXF ezdxf denetiminden geçti, SolidWorks'te açılarak denenmedi; flaplı profilde menteşe köşesi spline'da yuvarlanır (1000 mm veterde 20° flap için ≈ 0,6 mm)
 - Ters profil tasarımı, 3B panel yöntemi, tilt-rotor
 - Depo sahibinde: lisans seçimi, GitHub Pages'i açma, sürümü yayımlama, kod imzalama sertifikası, güncelleyici imza anahtarı

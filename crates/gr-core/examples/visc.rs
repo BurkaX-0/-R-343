@@ -4,7 +4,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let f = (if let Some(id) = a[1].strip_prefix("lib:") { gr_core::airfoil::db::get(id).unwrap().airfoil() } else { parse_dat(&std::fs::read_to_string(&a[1]).unwrap()).unwrap() }).normalized().repanel(160);
     let mut o = ViscousOptions::new(a[2].parse().unwrap());
-    o.cffac = a[3].parse().unwrap();
+    o.cffac = a[3].parse::<f64>().unwrap().into();
     for al in &a[4..] {
         let t = std::time::Instant::now();
         match solve_viscous(&f, al.parse().unwrap(), &o) {

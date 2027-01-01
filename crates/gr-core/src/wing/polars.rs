@@ -4,6 +4,7 @@
 
 use crate::airfoil::viscous::{solve_polar, ViscousOptions};
 use crate::airfoil::Airfoil;
+use crate::bl::closure::{Cal, GBCON};
 
 #[derive(Debug, Clone)]
 pub struct PolarTable {
@@ -44,25 +45,45 @@ fn lerp(x: &[f64], y: &[f64], v: f64) -> (f64, bool) {
 impl PolarTable {
     /// Yakınsamış noktalardan tablo (en az 3 nokta gerekir).
     pub fn build(af: &Airfoil, re: f64, base: &ViscousOptions, alphas: &[f64]) -> Option<PolarTable> {
-        let foil = af.normalized().repanel(160);
-        let opts = ViscousOptions { re, give_up: 2, ..base.clone() };
+        let opts = ViscousOptions { re, give_up: 4, ..base.clone() };
         let mut t = PolarTable { re, alpha: vec![], cl: vec![], cd: vec![], cm: vec![] };
         // Simetrik profil: yalnız α ≥ 0 çözülür, negatif taraf aynadan. Kuyruk
         // yüzeyleri çoğunlukla negatif Cl'de çalışır; tutunma kaybı orada da bilinir.
-        let p = foil.section_props();
+        let p = af.normalized().repanel(160).section_props();
         let symmetric = p.max_camber.abs() < 1e-4 && base.xtr_upper == base.xtr_lower;
         let pos: Vec<f64> = alphas.iter().copied().filter(|a| *a >= 0.0).collect();
         let alphas = if symmetric { &pos[..] } else { alphas };
-        for (a, r) in alphas.iter().zip(solve_polar(&foil, alphas, &opts)) {
-            if let Ok(r) = r {
-                if r.converged && r.cd > 0.0 {
-                    t.alpha.push(*a);
-                    t.cl.push(r.cl);
-                    t.cd.push(r.cd);
-                    t.cm.push(r.cm);
+        let mut pts: Vec<(f64, f64, f64, f64)> = vec![];
+        let add = |pts: &mut Vec<_>, n: usize, al: &[f64], opts: &ViscousOptions| {
+            for (a, r) in al.iter().zip(solve_polar(&af.normalized().repanel(n), al, opts)) {
+                if let Ok(r) = r {
+                    if r.converged && r.cd > 0.0 {
+                        pts.push((*a, r.cl, r.cd, r.cm));
+                    }
                 }
             }
+        };
+        add(&mut pts, 160, alphas, &opts);
+        // Yüksek kamberli profilde düşük Re'de patlayan kabarcık kalibre sabitle
+        // çözülemeyebilir; XFOIL sabitiyle bulunan tablo hiç tablo olmamasından iyidir.
+        if pts.len() < 3 && opts.cffac.gb > GBCON {
+            pts.clear();
+            let x = ViscousOptions { cffac: Cal { gb: GBCON, ..opts.cffac }, ..opts.clone() };
+            add(&mut pts, 160, alphas, &x);
         }
+        // Yakınsama tekil açılarda panellemeye bağlı takılabilir; art arda
+        // takılmalar poları erken keserdi ve son nokta Cl max sanılırdı. Henüz
+        // tutunma kaybı görülmediyse kalan açılar başka panellemeyle denenir.
+        if pts.len() >= 3 {
+            pts.sort_by(|a: &(f64, f64, f64, f64), b| a.0.total_cmp(&b.0));
+            let top = pts.iter().map(|q| q.1).fold(f64::MIN, f64::max);
+            let last = pts[pts.len() - 1];
+            let left: Vec<f64> = alphas.iter().copied().filter(|a| *a > last.0).collect();
+            if last.1 >= top - 0.02 && left.len() > 1 {
+                add(&mut pts, 190, &left, &opts);
+            }
+        }
+        t = PolarTable::from_points(t.re, &pts);
         if symmetric {
             let pts: Vec<_> = (0..t.alpha.len())
                 .flat_map(|i| {

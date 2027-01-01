@@ -16,11 +16,32 @@ export interface MotorF {
   mass: string;
   gear: string;
 }
+/** UIUC'de ölçülmüş pala aileleri; adlar markadır, çevrilmez */
+export const FAMILIES = [
+  ["electric", "APC Thin Electric (E)"],
+  ["slowfly", "APC Slow Flyer (SF)"],
+  ["apcsp", "APC Sport"],
+  ["apccf", "APC Carbon"],
+  ["apc29ff", "APC Free Flight"],
+  ["ance", "Aeronaut Carbon Electric"],
+  ["grcp", "Graupner CAM"],
+  ["grcsp", "Graupner CAM Slim"],
+  ["grsn", "Graupner Super Nylon"],
+  ["gwsdd", "GWS Direct Drive"],
+  ["gwssf", "GWS Slow Flyer"],
+  ["kavfk", "Kavon"],
+  ["kyosho", "Kyosho"],
+  ["ma", "Master Airscrew"],
+  ["mae", "Master Airscrew Electric"],
+  ["magf", "Master Airscrew G/F"],
+  ["mas", "Master Airscrew Scimitar"],
+  ["zin", "Zingali"],
+] as const;
 export interface PropF {
   diameter: string;
   pitch: string;
   blades: string;
-  family: "electric" | "slowfly";
+  family: string;
   width: string;
   calib: boolean;
   cRpm: string;
@@ -148,9 +169,12 @@ export function DriveInputs({ t, side, countLabel }: { t: Strings; side: Side; c
           {P("blades", t.bladeCount)}
           <label class="field">
             <span>{t.bladeFamily}</span>
-            <select value={p.family} onChange={(e) => setP({ ...p, family: e.currentTarget.value as PropF["family"] })}>
-              <option value="electric">{t.familyElectric}</option>
-              <option value="slowfly">{t.familySlow}</option>
+            <select value={p.family} onChange={(e) => setP({ ...p, family: e.currentTarget.value })}>
+              {FAMILIES.map(([k, n]) => (
+                <option key={k} value={k}>
+                  {n}
+                </option>
+              ))}
             </select>
           </label>
           <Num label={countLabel} ok={Number.isInteger} value={count} set={setCount} />
@@ -309,11 +333,14 @@ export const clock = (s: number | null | undefined) => {
 export const grams = (N: number) => N / 0.00980665;
 
 export function Warnings({ t, list }: { t: Strings; list: string[] }) {
+  const q = useQ();
+  // Metindeki sıcaklıklar seçili birime çevrilir
+  const temps = (m: string) => m.replace(/(\d+) °C/g, (_, c) => `${Math.round(q.v("temp", Number(c)))} ${q.u("temp")}`);
   return (
     <>
       {list.map((w) => (
         <p key={w} class={/near|marginal|cutoff|hot/.test(w) ? "caution" : "error"}>
-          {(t as unknown as Record<string, string>)[`w_${w}`] ?? w}
+          {temps((t as unknown as Record<string, string>)[`w_${w}`] ?? w)}
         </p>
       ))}
     </>

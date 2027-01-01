@@ -19,7 +19,7 @@ interface Train {
 interface PropRes {
   curves: { rpm: number; points: { j: number; ct: number; cp: number; eta: number; stalled: number }[] }[];
   geometry: [number, number, number][];
-  source: "table" | "calibrated" | "geometry" | "generic";
+  source: "table" | "calibrated" | "geometry" | "measured" | "generic";
 }
 const COL = ["var(--data)", "var(--test)", "var(--ink-2)"];
 

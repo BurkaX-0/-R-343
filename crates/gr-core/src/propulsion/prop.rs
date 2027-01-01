@@ -2,6 +2,8 @@
 //! Her kesitte tek bilinmeyen ψ ile sirkülasyon dengesi çözülür; durağan
 //! hâl (V = 0) ve rüzgâr değirmeni için de aynı denklem geçerlidir.
 
+use super::blades::RADII;
+pub use super::blades::Family;
 use std::f64::consts::PI;
 
 /// Pala kesiti
@@ -14,6 +16,11 @@ pub struct Station {
     /// Geometrik kurma açısı [°]
     pub beta: f64,
 }
+
+/// Ara değer genişlikleri ve aile ortalamasının ağırlığı; çapraz doğrulamayla
+/// seçildi (examples/prop_fit.rs)
+const H: (f64, f64, f64) = (0.3, 0.2, 1.0);
+const W0: f64 = 0.3;
 
 /// Küçük pervane kesitinin basitleştirilmiş poları. Cd, Re ile ölçeklenir.
 #[derive(Debug, Clone, Copy)]
@@ -33,18 +40,43 @@ pub struct Section {
     pub delay: f64,
     /// Stall sonrası taşıma genliği: Cl = plate·sin α·cos α
     pub plate: f64,
+    /// Taşımanın Re ile değişimi: cl0 += re_cl·ln(Re/Re_ref) (ölçülen CT, devirle artar)
+    pub re_cl: f64,
 }
 
 impl Section {
+    /// Ailede ölçülmüş pervanelerin kesitleri arasında (ln çap, hatve/çap)
+    /// uzaklığına göre ara değer; ölçülen boyutta kendi uydurmasını verir.
+    fn near(family: Family, diameter: f64, pd: f64) -> Section {
+        let b = family.blade();
+        let mut s = W0;
+        let mut x = b.mean.map(|v| v * W0);
+        for (d, p, f) in b.fits {
+            let q = ((diameter / (d * 0.0254)).ln() / H.0).powi(2) + ((pd - p / d) / H.1).powi(2);
+            let w = (-q).exp() / (q / H.2 + 1e-4);
+            s += w;
+            for i in 0..x.len() {
+                x[i] += w * f[i];
+            }
+        }
+        let x = x.map(|v| v / s);
+        Section { cl0: x[0], cla: x[1], cl_min: -0.7, cl_max: x[2], cd0: x[3], cd2: x[4], cl_cd0: x[5], re_ref: 7e4, re_exp: -x[6], delay: 0.0, plate: x[7], re_cl: x[8] }
+    }
+
+    fn cl0_at(&self, re: f64) -> f64 {
+        self.cl0 + self.re_cl * (re.max(1e3) / self.re_ref).ln().clamp(-2.0, 1.5)
+    }
+
     /// (Cl, Cd). Tutunma kaybından sonra düz levha davranışına yumuşak geçiş.
     pub fn coef(&self, alpha: f64, re: f64, mach: f64, c_r: f64) -> (f64, f64) {
         let pg = 1.0 / (1.0 - mach.min(0.85).powi(2)).sqrt();
         // Düşük Re'de Cl max azalır
         let k = (re.max(1e3) / self.re_ref).powf(0.12).clamp(0.6, 1.25);
         let (hi, lo) = (self.cl_max * k * (1.0 + self.delay * (c_r * c_r).min(1.0)), self.cl_min * k);
-        let lin = (self.cl0 + self.cla * alpha) * pg;
+        let cl0 = self.cl0_at(re);
+        let lin = (cl0 + self.cla * alpha) * pg;
         // α'yı tutunma kaybı açılarına göre harmanla (sigmoid, ~3° genişlik)
-        let (a_hi, a_lo) = ((hi / pg - self.cl0) / self.cla, (lo / pg - self.cl0) / self.cla);
+        let (a_hi, a_lo) = ((hi / pg - cl0) / self.cla, (lo / pg - cl0) / self.cla);
         let w = 0.035;
         let s = 1.0 / (1.0 + (-(alpha - a_hi) / w).exp()) + 1.0 / (1.0 + ((alpha - a_lo) / w).exp());
         let s = s.clamp(0.0, 1.0);
@@ -53,28 +85,11 @@ impl Section {
         let plate = (self.plate * sa * ca, 0.03 + 1.6 * sa * sa);
         let att = lin.clamp(lo * 1.15, hi * 1.15);
         let cd = (self.cd0 + self.cd2 * (att - self.cl_cd0).powi(2)) * (re.max(1e3) / self.re_ref).powf(self.re_exp);
-        (att + s * (plate.0 - att), cd + s * (plate.1 - cd).max(0.0))
+        // Dalga sürüklemesi: Lock'un dördüncü kuvvet yasası, M_kritik ≈ 0.70 kabulü
+        let wave = 20.0 * (mach - 0.70).max(0.0).powi(4);
+        (att + s * (plate.0 - att), cd + s * (plate.1 - cd).max(0.0) + wave)
     }
 }
-
-/// Pala ailesi: kiriş ve kurma açısı biçimi + kalibre edilmiş kesit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Family {
-    /// İnce elektrik pervanesi (APC E sınıfı)
-    Electric,
-    /// Geniş palalı yavaş uçuş / multirotor pervanesi (APC SF sınıfı)
-    SlowFly,
-}
-
-/// Kesit sabitleri UIUC ölçümlerine uydurulmuştur (examples/prop_fit.rs):
-/// Electric APC E 10x5 ve 10x7'ye, SlowFly yalnız APC SF 10x4.7'ye. Etkin
-/// değerlerdir (düşük Re'de dönen pala), iki boyutlu profil verisi değildir.
-pub const ELECTRIC_SECTION: Section = Section { cl0: 0.3242, cla: 6.871, cl_min: -0.7, cl_max: 1.679, cd0: 0.0250, cd2: 0.0486, cl_cd0: 0.467, re_ref: 7.0e4, re_exp: -0.291, delay: 0.0, plate: 4.31 };
-pub const SLOWFLY_SECTION: Section = Section { cl0: 0.7375, cla: 6.227, cl_min: -0.7, cl_max: 1.789, cd0: 0.0204, cd2: 0.0413, cl_cd0: 0.525, re_ref: 7.0e4, re_exp: 0.0, delay: 0.0, plate: 1.9 };
-
-/// (r/R, c/R, ölçülen β − atan(hatve/2πr) [°]); UIUC geometri ölçümlerinden
-const ELECTRIC_SHAPE: [(f64, f64, f64); 18] = [(0.15, 0.127, -9.76), (0.2, 0.1475, 0.59), (0.25, 0.17, 1.29), (0.3, 0.1845, 1.06), (0.35, 0.1925, 0.76), (0.4, 0.1955, 0.42), (0.45, 0.1945, 0.36), (0.5, 0.189, 0.4), (0.55, 0.1805, 0.48), (0.6, 0.169, 0.64), (0.65, 0.1555, 0.73), (0.7, 0.1405, 0.87), (0.75, 0.1245, 1.02), (0.8, 0.1085, 1.17), (0.85, 0.093, 1.19), (0.9, 0.079, 0.93), (0.95, 0.057, 0.25), (1.0, 0.035, -0.51)];
-const SLOWFLY_SHAPE: [(f64, f64, f64); 18] = [(0.15, 0.109, -23.81), (0.2, 0.132, -12.9), (0.25, 0.156, -6.25), (0.3, 0.176, -2.39), (0.35, 0.193, -0.36), (0.4, 0.206, 0.5), (0.45, 0.216, 0.61), (0.5, 0.223, 0.4), (0.55, 0.226, 0.11), (0.6, 0.225, -0.18), (0.65, 0.219, -0.45), (0.7, 0.21, -0.7), (0.75, 0.197, -1.01), (0.8, 0.179, -1.27), (0.85, 0.157, -1.62), (0.9, 0.13, -2.17), (0.95, 0.087, -2.8), (1.0, 0.042, -3.47)];
 
 #[derive(Debug, Clone)]
 pub struct Propeller {
@@ -119,15 +134,24 @@ pub struct Air {
 impl Propeller {
     /// Yalnız çap × hatveden pala; `width` kiriş dağılımını ölçekler.
     pub fn generic(name: &str, diameter: f64, pitch: f64, blades: usize, family: Family, width: f64) -> Propeller {
-        let (shape, section) = match family {
-            Family::Electric => (&ELECTRIC_SHAPE, ELECTRIC_SECTION),
-            Family::SlowFly => (&SLOWFLY_SHAPE, SLOWFLY_SECTION),
-        };
-        let stations = shape
-            .iter()
-            .map(|&(r, c, d)| Station { r, c: c * width, beta: (pitch / (PI * r * diameter)).atan().to_degrees() + d })
+        let (b, pd) = (family.blade(), pitch / diameter);
+        // Biçim eğimi yalnız ölçülen hatve/çap aralığında kullanılır
+        let (lo, hi) = b.fits.iter().fold((b.pd0, b.pd0), |(l, h), f| (l.min(f.1 / f.0), h.max(f.1 / f.0)));
+        let x = pd.clamp(lo, hi) - b.pd0;
+        let stations = (0..RADII.len())
+            .map(|i| {
+                let (r, c, t) = (RADII[i], b.chord[i], b.twist[i]);
+                Station { r, c: (c.0 + x * c.1).max(0.01) * width, beta: (pd / (PI * r)).atan().to_degrees() + t.0 + x * t.1 }
+            })
             .collect();
+        let section = Section::near(family, diameter, pd);
         Propeller { name: name.into(), diameter, pitch, blades, stations, section, table: None, k_power: 1.0 }
+    }
+
+    /// Bu boyut ailede ölçülmüş mü (iki palalı, ±%0.5)
+    pub fn is_measured(family: Family, diameter: f64, pitch: f64, blades: usize) -> bool {
+        let same = |a: f64, b: f64| (a / (b * 0.0254) - 1.0).abs() < 0.005;
+        blades == 2 && family.blade().fits.iter().any(|f| same(diameter, f.0) && same(pitch, f.1))
     }
 
     /// Bir durağan ölçüme (devir, itki N, mil gücü W) uydur: kurma açısı
@@ -222,7 +246,7 @@ impl Propeller {
             // birden çok kök olabilir: sıfır taşımadan başlayıp ilk kök (en küçük
             // hücum açısı, tutunmuş akış) alınır; böylece dal J ile sıçramaz.
             let p0 = ua.atan2(ut);
-            let dp = 2.0 * (beta + self.section.cl0 / self.section.cla - p0);
+            let dp = 2.0 * (beta + self.section.cl0_at(air.rho * u * c / air.mu) / self.section.cla - p0);
             let dp = dp + 0.04 * dp.signum();
             let (mut a, mut z) = (p0 + dp, p0 + dp);
             let f0 = eval(z).0;

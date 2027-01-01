@@ -23,7 +23,7 @@ pub struct ViscousOptions {
     pub xtr_upper: f64,
     pub xtr_lower: f64,
     /// Türbülanslı Cf çarpanı (1.0 = XFOIL uyumlu)
-    pub cffac: f64,
+    pub cffac: Cal,
     pub max_iter: usize,
     /// Yedek strateji (kabarcıklı durumlar için; varsayılan kapalı):
     /// laminer ayrılmalı yüzey ilk tahminde ters modda yürütülür ve Newton
@@ -160,7 +160,7 @@ impl Flow {
     }
 }
 
-fn closure(s: &St, reg: Regime, fl: &Flow, cffac: f64) -> Closure {
+fn closure(s: &St, reg: Regime, fl: &Flow, cffac: Cal) -> Closure {
     let ue = s.ue.abs().max(1e-6);
     let th = s.th.max(1e-12);
     let dstar = s.m / ue;
@@ -200,7 +200,7 @@ fn closure(s: &St, reg: Regime, fl: &Flow, cffac: f64) -> Closure {
         Regime::Turbulent | Regime::Wake => {
             let wake = reg == Regime::Wake;
             let hs = hs_turb_m(hk, rt, msq);
-            let us = us(hs, hk, h).min(if wake { 0.99995 } else { 0.98 });
+            let us = us(hs, hk, h, cffac.gb).min(if wake { 0.99995 } else { 0.98 });
             let sq = s.z.max(1e-7);
             let (cf, di) = if wake {
                 let d = sq * sq * (0.995 - us) * 2.0 / hs + 0.15 * (0.995 - us).powi(2) / rt * 2.0 / hs;
@@ -211,8 +211,8 @@ fn closure(s: &St, reg: Regime, fl: &Flow, cffac: f64) -> Closure {
             let ald = if wake { DLCON } else { 1.0 };
             let hkc = if wake { hk - 1.0 } else { (hk - 1.0 - 18.0 / rt).max(0.01) };
             let hr = hkc / (GACON * ald * hk);
-            let uq = (0.5 * cf - hr * hr) / (GBCON * dstar.max(1e-12));
-            Closure { h, hk, rt, cf, hs, di, cq: cq(hs, hk, h, rt, wake), de: delta(th, hk, dstar), us, uq, ax: 0.0, u, msq, rho, hc: hcv }
+            let uq = (0.5 * cf - hr * hr) / (cffac.gb * dstar.max(1e-12));
+            Closure { h, hk, rt, cf, hs, di, cq: cq(hs, hk, h, rt, wake, cffac.gb), de: delta(th, hk, dstar), us, uq, ax: 0.0, u, msq, rho, hc: hcv }
         }
     }
 }
@@ -321,8 +321,8 @@ fn ax_interval(ax1: f64, ax2: f64, _n1: f64, _n2: f64, _t1: f64, _t2: f64, _ncri
 impl Problem {
     /// Geçiş oranı f ∈ [0,1]: aralık (a laminer, b türbülanslı) içinde
     fn transition_fraction(&self, a: &St, b: &St, ia: usize) -> f64 {
-        let ca = closure(a, Regime::Laminar, &self.flow, 1.0);
-        let cbl = closure(&St { z: 0.0, ..*b }, Regime::Laminar, &self.flow, 1.0);
+        let ca = closure(a, Regime::Laminar, &self.flow, CFFAC_XFOIL);
+        let cbl = closure(&St { z: 0.0, ..*b }, Regime::Laminar, &self.flow, CFFAC_XFOIL);
         let n2 = a.z + (b.xi - a.xi) * ax_interval(ca.ax, cbl.ax, a.z, self.opts.ncrit, a.th, b.th, self.opts.ncrit);
         let mut f: f64 = if n2 > a.z + 1e-12 { ((self.opts.ncrit - a.z) / (n2 - a.z)).clamp(0.0, 1.0) } else { 1.0 };
         let xf = self.xforce[ia];
@@ -446,7 +446,7 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
     let mut out: Vec<Option<Result<ViscousResult, ViscousError>>> = (0..alphas.len()).map(|_| None).collect();
     // Bir açıyı çöz; yakınsamazsa: (1) soğuk başlangıç, (2) son yakınsamış
     // açıdan ara adımlarla (yarıya bölerek) ilerle.
-    let solve_robust = |alpha: f64, warm: Option<&(f64, ViscousState)>| -> Result<ViscousResult, ViscousError> {
+    let solve_robust = |alpha: f64, warm: Option<&(f64, ViscousState)>, quick: bool| -> Result<ViscousResult, ViscousError> {
         let first = solve_viscous_from(airfoil, alpha, opts, warm.map(|w| &w.1));
         if matches!(&first, Ok(r) if r.converged) {
             return first;
@@ -460,6 +460,11 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
         let cold_alt = solve_viscous_from(airfoil, alpha, &alt, None);
         if matches!(&cold_alt, Ok(r) if r.converged) {
             return cold_alt;
+        }
+        // Tablo kurarken (`give_up`) boş açı ara değerle dolar: uzun kurtarma
+        // denemeleri (açı başına saniyeler) yalnız vazgeçmeden önceki son açıda yapılır
+        if quick {
+            return first;
         }
         // Geçiş sürekliliği: geçişi zorlayarak çöz (laminer kabarcık yok,
         // kolay), bu çözümden serbest geçişe dön; geçiş Newton'da kayar.
@@ -543,7 +548,7 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
                 out[i] = Some(Err(ViscousError::NotAttempted));
                 continue;
             }
-            let r = solve_robust(alphas[i], warm.as_ref());
+            let r = solve_robust(alphas[i], warm.as_ref(), warm.is_some() && fails + 1 < opts.give_up);
             if let Ok(v) = &r {
                 if v.converged {
                     warm = Some((alphas[i], v.state.clone()));
@@ -567,6 +572,18 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
             if first.is_some() {
                 start = q;
                 break;
+            }
+        }
+        if first.is_none() {
+            if let Some((q, r)) = start_from_other_re(airfoil, alphas, &idx, opts) {
+                first = Some((alphas[idx[q]], r.state.clone()));
+                out[idx[q]] = Some(Ok(r));
+                start = q;
+                for (p, &i) in idx.iter().enumerate() {
+                    if p != q {
+                        out[i] = None; // soğuk denenip kalanlar yeni başlangıçtan tekrar
+                    }
+                }
             }
         }
         if first.is_none() {
@@ -610,6 +627,39 @@ pub fn solve_polar(airfoil: &Airfoil, alphas: &[f64], opts: &ViscousOptions) -> 
         }
     }
     out
+}
+
+/// Hiçbir açıda soğuk başlangıç tutmuyorsa (yüksek kamber, düşük Re): çözümün
+/// kolay olduğu bir Re'den istenen Re'ye en çok %20'lik adımlarla yürünür.
+fn start_from_other_re(airfoil: &Airfoil, alphas: &[f64], idx: &[usize], opts: &ViscousOptions) -> Option<(usize, ViscousResult)> {
+    let alt = ViscousOptions { alt_strategy: true, ..opts.clone() };
+    for target in [7.0, 4.0] {
+        let q = (0..idx.len()).min_by(|&a, &b| (alphas[idx[a]] - target).abs().total_cmp(&(alphas[idx[b]] - target).abs()))?;
+        let al = alphas[idx[q]];
+        for f in [1.5_f64, 0.67, 2.25, 0.45, 3.4, 5.0] {
+            let re0 = opts.re * f;
+            let Some(mut st) = [opts, &alt].into_iter().find_map(|o| {
+                let o = ViscousOptions { re: re0, ..o.clone() };
+                solve_viscous_from(airfoil, al, &o, None).ok().filter(|r| r.converged).map(|r| r.state)
+            }) else {
+                continue;
+            };
+            let n = (f.ln().abs() / 1.2f64.ln()).ceil() as i32;
+            for k in 1..=n {
+                let o = ViscousOptions { re: re0 * f.powf(-(k as f64) / n as f64), ..opts.clone() };
+                match solve_viscous_from(airfoil, al, &o, Some(&st)) {
+                    Ok(r) if r.converged => {
+                        if k == n {
+                            return Some((q, r));
+                        }
+                        st = r.state;
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+    None
 }
 
 pub fn solve_viscous_from(
@@ -993,8 +1043,8 @@ pub fn solve_viscous_from(
                 if !turb {
                     let sa_ = St { th: th[ip], m: mm[ip], z: zz[ip], ue: ue[ip], xi: xi[ip], x: xc[ip] };
                     let sb_ = St { th: th[i], m: mm[i], z: zz[i], ue: ue[i], xi: xi[i], x: xc[i] };
-                    let ca_ = closure(&sa_, Regime::Laminar, &flow, 1.0);
-                    let cb_ = closure(&sb_, Regime::Laminar, &flow, 1.0);
+                    let ca_ = closure(&sa_, Regime::Laminar, &flow, CFFAC_XFOIL);
+                    let cb_ = closure(&sb_, Regime::Laminar, &flow, CFFAC_XFOIL);
                     let n2 = zz[ip] + (xi[i] - xi[ip]) * ax_interval(ca_.ax, cb_.ax, zz[ip], zz[i], th[ip], th[i], opts.ncrit);
                     let forced = prob.xforce[i] < 1.0 && xc[i] >= prob.xforce[i];
                     if n2 >= opts.ncrit || forced || q == side.len() - 1 {

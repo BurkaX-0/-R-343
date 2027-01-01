@@ -474,6 +474,7 @@ export function PlaneWorkspace({ t, wingRows, onWingRows, active }: { t: Strings
                 β = {num(beta, 1)}°, α = {num(pts[0].alpha, 1)}°: CY {num(pts[0].cy, 5)}, Cl {num(pts[0].cRoll, 5)}, Cn {num(pts[0].cn, 5)}
               </p>
             )}
+            {res.warnings.includes("polar_missing") && <p class="error">{t.polarMissing}</p>}
             {res.warnings.includes("no_elevator_trim") && <p class="error">{t.noElevatorTrim}</p>}
             {res.warnings.includes("trim_stalled") && <p class="error">{t.trimStalled}</p>}
             {res.level && (

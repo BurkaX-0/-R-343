@@ -288,9 +288,9 @@ fn re_grid(re_min: f64, re_max: f64) -> Vec<f64> {
 
 fn polar_set(spec: &str, af: &Airfoil, res: &[f64], base: &ViscousOptions) -> Result<gr_core::wing::polars::PolarSet, String> {
     use gr_core::wing::polars::{PolarSet, PolarTable};
-    let alphas: Vec<f64> = (-6..=18).map(|a| a as f64).collect();
+    let alphas: Vec<f64> = (-12..=18).map(|a| a as f64).collect();
     let cache = POLAR_CACHE.get_or_init(Default::default);
-    let key = |re: f64| format!("{spec}|{re:.0}|{:.2}|{:.3}|{:.2}", base.ncrit, base.cffac, base.mach);
+    let key = |re: f64| format!("{spec}|{re:.0}|{:.2}|{:?}|{:.2}", base.ncrit, base.cffac, base.mach);
     // Eksik Re tabloları koşut hesaplanır
     let missing: Vec<f64> = {
         let c = cache.lock().unwrap();
@@ -672,7 +672,11 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                     let mut v = Vec::new();
                     for (sec, t) in s.wing.sections.iter().zip(&sa.sections) {
                         let af = sec.airfoil.as_ref().ok_or("profile drag needs an airfoil in every section")?;
-                        v.push(polar_set(t.airfoil.trim(), af, &res, &base)?);
+                        let set = polar_set(t.airfoil.trim(), af, &res, &base)?;
+                        if set.tables.len() < res.len() && !warnings.contains(&"polar_missing") {
+                            warnings.push("polar_missing");
+                        }
+                        v.push(set);
                     }
                     sets.push(v);
                 }
@@ -920,6 +924,9 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 for (s, sa) in w.sections.iter().zip(&a.sections) {
                     let af = s.airfoil.as_ref().ok_or("viscous analysis needs an airfoil in every section")?;
                     let set = polar_set(sa.airfoil.trim(), af, &res, &base)?;
+                    if set.tables.len() < res.len() && !warnings.contains(&"polar_missing") {
+                        warnings.push("polar_missing");
+                    }
                     polar_info.push(json!({
                         "airfoil": sa.airfoil, "re": set.tables.iter().map(|t| t.re).collect::<Vec<_>>(),
                         "clMax": set.tables.iter().map(|t| t.cl.iter().cloned().fold(f64::MIN, f64::max)).collect::<Vec<_>>(),

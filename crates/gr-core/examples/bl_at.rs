@@ -4,7 +4,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let f = parse_dat(&std::fs::read_to_string(&a[1]).unwrap()).unwrap();
     let mut o = ViscousOptions::new(1e6);
-    o.cffac = 1.0;
+    o.cffac = 1.0.into();
     let r = solve_viscous(&f, a[2].parse().unwrap(), &o).unwrap();
     println!("Cd={:.5} Cdf={:.5}", r.cd, r.cdf);
     // bağımsız: her yüzeyde ∫ Cf·ue² dx (yamuk), x yönünde (α=0)

@@ -22,12 +22,16 @@ Sürüm 0.9.0 (beta). Yol haritası: [ROADMAP.md](ROADMAP.md)
 | Model | Karşılaştırma | Fark |
 |---|---|---|
 | Profil, viskoz | XFOIL (NACA 0012/2412, Re 10⁶) | Cd ≤ %1,7; Cl ≤ 0,007 |
+| Profil, düşük Re | UIUC rüzgâr tüneli (E387, Clark-Y, Re 2–3·10⁵) | Cl ortalama 0,04–0,06; Cd %3–6; tutunma kaybına yakın Cl −%4 … %0 |
+| Profil, Cl max | NACA TR 824, 13 profil, Re 9·10⁶ | ortalama %8 (NACA 0009'da %25 fazla) |
+| Kanat | NACA TN 1270, üç kanat | (L/D)max %4–8, sıfır taşıma açısı ≤ 0,1°, taşıma eğimi %2–8 fazla, CL max %2–19 fazla (en kalın kökte en kötü) |
 | Uçak VLM | AeroSandbox VLM | CL %0,15; nötr nokta %0,5 MAC; türevler ≤ %4 |
-| Pervane, yalnız çap × hatve | UIUC ölçümü, uydurmada kullanılmayan 3 pervane | durağan itki ortalama ≤ %10 (en kötü %16), güç ≤ %16 (en kötü %19); uçuşta en kötü %19 |
-| Multirotor askısı | 5 ölçülmüş uçuş (iki kayıp katsayısı da bu uçuşlara göre seçildi) | güç −%22 … +%11, süre −%5 … +%22 |
+| Pervane, UIUC'de ölçülmüş boyut | 149 pervane, 18 aile, bütün devirler | durağan %1–3, uçuşta %1–4 |
+| Pervane, ailenin ölçülmemiş boyutu | beş katlı çapraz doğrulama, 137 pervane | ortalama itki %6, güç %8; onda birinde %11 ve %15'ten fazla (en kötü %37 ve %64, Graupner CAM Slim) |
+| Multirotor askısı | 5 ölçülmüş uçuş (motor ve pervane test edilmeden) | güç −%19 … +%17, süre −%10 … +%18 |
 | Sabit kanat performansı | Anderson CP-1 örneği | ≤ %2 |
 
-Kanat sonuçları rüzgâr tüneli verisiyle henüz doğrulanmadı. Motor sıcaklığı kaba bir kestirimdir (±20 °C). Uçuş güvenliği kararlarını yalnızca bu hesaplara dayandırmayın.
+Motor sıcaklığı kaba bir kestirimdir (±20 °C). Uçuş güvenliği kararlarını yalnızca bu hesaplara dayandırmayın.
 
 ## Geliştirme
 ```

@@ -81,10 +81,11 @@ pub struct Esc {
 
 impl Esc {
     /// Dönüştürme kaybı (tam gaz) ve kısmi gaz kaybı (anahtarlama + akım
-    /// dalgalanması) oranı: LOSS + K_SW·(1 − d)². K_SW dört DJI F550 askı uçuşuna
-    /// ve MDV-X4 uçuşuna birlikte seçildi (copter.rs testi: güç −%22…+%11, süre −%5…+%22).
+    /// dalgalanması) oranı: LOSS + K_SW·(1 − d)². K_SW, T-Motor MN3508'in 14
+    /// motor–pervane çiftinde 56 kısmi gaz noktasından en küçük karelerle bulundu
+    /// (0.37; tek tek noktalarda saçılım ±%10). Uçuş ölçümleri kullanılmadı.
     pub const LOSS: f64 = 0.02;
-    pub const K_SW: f64 = 0.25;
+    pub const K_SW: f64 = 0.37;
     /// Kart tüketimi [W]
     pub const IDLE: f64 = 0.5;
     /// ESC + kablo + bağlantının eşdeğer seri direnci. MN3508 deneylerinden

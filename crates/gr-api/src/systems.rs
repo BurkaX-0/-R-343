@@ -33,7 +33,7 @@ struct PropArgs {
     diameter: f64,
     pitch: f64,
     blades: usize,
-    /// "electric" | "slowfly"
+    /// Pala ailesi anahtarı (Family::key)
     family: String,
     #[serde(default = "one")]
     width: f64,
@@ -126,6 +126,12 @@ fn air_at(alt: f64, dt: f64) -> Result<(Air, f64), String> {
 }
 
 impl PropArgs {
+    /// Aile içinde ölçülmüş bir boyut, değiştirilmeden kullanılıyor
+    fn measured(&self) -> bool {
+        self.width == 1.0
+            && self.geometry.trim().is_empty()
+            && Family::ALL.into_iter().any(|f| f.key() == self.family && Propeller::is_measured(f, self.diameter * INCH, self.pitch * INCH, self.blades))
+    }
     fn build(&self, air: &Air) -> Result<Propeller, String> {
         let d = pos(self.diameter, 1.0, 200.0, "propeller diameter [in]")?;
         let p = pos(self.pitch, 0.1, 300.0, "propeller pitch [in]")?;
@@ -135,11 +141,7 @@ impl PropArgs {
         if !(1..=8).contains(&self.blades) {
             return Err("blade count must be 1–8".into());
         }
-        let fam = match self.family.as_str() {
-            "electric" => Family::Electric,
-            "slowfly" => Family::SlowFly,
-            f => return Err(format!("unknown propeller family: {f}")),
-        };
+        let fam = Family::ALL.into_iter().find(|f| f.key() == self.family).ok_or_else(|| format!("unknown propeller family: {}", self.family))?;
         let mut q = Propeller::generic("", d * INCH, p * INCH, self.blades, fam, pos(self.width, 0.3, 3.0, "blade width factor")?);
         if !self.geometry.trim().is_empty() {
             let mut st: Vec<Station> = number_rows(&self.geometry)
@@ -495,7 +497,7 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 curves.push(json!({"rpm": rpm, "points": pts}));
             }
             let geo: Vec<Value> = p.stations.iter().map(|s| json!([s.r, s.c, s.beta])).collect();
-            Ok(json!({"curves": curves, "geometry": geo, "source": if p.table.is_some() { "table" } else if a.prop.calib.is_some() { "calibrated" } else if a.prop.geometry.trim().is_empty() { "generic" } else { "geometry" }, "rho": air.rho}))
+            Ok(json!({"curves": curves, "geometry": geo, "source": if p.table.is_some() { "table" } else if a.prop.calib.is_some() { "calibrated" } else if a.prop.measured() { "measured" } else if a.prop.geometry.trim().is_empty() { "generic" } else { "geometry" }, "rho": air.rho}))
         }
         "powertrain" => {
             let a: TrainCmd = args(input)?;
@@ -667,12 +669,14 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 });
             }
             let veh = Vehicle { ac: &ac, fwd: &pw, lift: lift.as_ref(), lift_cda: pos(a.lift_cda, 0.0, 10.0, "stopped rotor drag area")? };
-            let r = fly(&veh, &bat, &ph, &air, 1.0);
+            // Yer seviyesinin altına inen görevde en düşük geçerli irtifa kullanılır
+            let air_h = |h: f64| air_at(a.env.altitude + h, a.env.delta_t).map_or(air, |q| q.0);
+            let r = fly(&veh, &bat, &ph, &air_h, 1.0);
             let ok = r.len() == ph.len() && r.iter().all(|p| p.status == "ok");
             let end = r.last().map_or(1.0, |p| p.soc_end);
             // Yedek: görev sonunda kalan enerjiyle askı/seyir süresi
             let reserve = if ok && end > 0.0 {
-                let one = |ph: Phase| fly(&veh, &bat, &[ph], &air, end).first().map(|p| p.time);
+                let one = |ph: Phase| fly(&veh, &bat, &[ph], &air_h, end).first().map(|p| p.time);
                 json!({"hover": lift.as_ref().and_then(|_| one(Phase::Hover { time: 36000.0, climb: 0.0 })), "cruise": a.phases.iter().rev().find(|p| p.kind == "cruise").and_then(|p| one(Phase::Cruise { v: p.speed, time: 360000.0 }))})
             } else {
                 Value::Null

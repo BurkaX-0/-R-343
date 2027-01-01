@@ -171,7 +171,8 @@ mod tests {
 
     /// Ölçülmüş askı uçuşları: Biczyski ve ark. (Bologna), DJI F550 + MDV-X4;
     /// ROADMAP'teki kaynak listesi. Pervane yalnız çap × hatveden kestirilir;
-    /// motor sabitleri üretici sınıf değerleridir → ±%25 kabul aralığı.
+    /// motor sabitleri üretici sınıf değerleri, aviyonik 5 W kabulüdür. Modelin hiçbir
+    /// katsayısı bu uçuşların gücüne göre seçilmedi (yalnız ENERGY_FACTOR süreye göre).
     #[test]
     fn measured_hover_flights() {
         let f550 = |w: f64, d: f64| copter(w / G + 0.810, 6, (d, 4.5), 920.0, 0.142, 0.5, 0.056, 4, 9.0, 30.0);
@@ -179,8 +180,8 @@ mod tests {
             ("MDV", Copter { reserve: 0.2, ..copter(9.263, 4, (29.0, 9.5), 135.0, 0.061, 0.8, 0.24, 6, 44.0, 60.0) }, 703.7, 60.4)] {
             let f = c.flight(0.0, &air()).unwrap();
             println!("{n}: P {:.0}/{watt} W ({:+.1}%)  t {:.1}/{min} dk ({:+.1}%) gaz {:.2} T {:.0}°C rpm {:.0} fm {:.2}", f.power, (f.power / watt - 1.0) * 100.0, f.time_s / 60.0, (f.time_s / 60.0 / min - 1.0) * 100.0, f.op.throttle, f.motor_temp, f.op.rpm, f.op.prop.ct.powf(1.5) / ((PI / 2.0).sqrt() * f.op.prop.cp));
-            assert!((f.power / watt - 1.0).abs() < 0.225, "{n}");
-            assert!((f.time_s / 60.0 / min - 1.0).abs() < 0.23, "{n}");
+            assert!((f.power / watt - 1.0).abs() < 0.20, "{n}");
+            assert!((f.time_s / 60.0 / min - 1.0).abs() < 0.19, "{n}");
         }
     }
 
@@ -204,7 +205,7 @@ mod tests {
     fn hand_calculated_quad() {
         let c = Copter { reserve: 0.2, ambient_c: 15.0, ..copter(1.8, 4, (10.0, 4.7), 900.0, 0.08, 0.7, 0.09, 4, 5.0, 40.0) };
         let a = Air { rho: 1.225, mu: 1.79e-5, a: 340.3 };
-        for (v, watt, sec, tilt) in [(0.0, 227.5, 885.0, 0.0), (10.0, 172.5, 1171.0, 3.97), (15.0, 192.0, 1051.0, 8.87)] {
+        for (v, watt, sec, tilt) in [(0.0, 235.9, 852.8, 0.0), (10.0, 179.3, 1126.5, 3.97), (15.0, 199.6, 1010.5, 8.87)] {
             let f = c.flight(v, &a).unwrap();
             assert!((f.power / watt - 1.0).abs() < 0.003 && (f.time_s / sec - 1.0).abs() < 0.003 && (f.tilt_deg - tilt).abs() < 0.01, "{v} {} {} {}", f.power, f.time_s, f.tilt_deg);
         }
