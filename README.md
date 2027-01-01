@@ -5,7 +5,8 @@
   </picture>
 </p>
 
-<p align="center">Aerodynamics and electric propulsion for fixed-wing, multirotor and VTOL aircraft, in one small desktop app.</p>
+<p align="center"><b>Will it fly, how fast and for how long?</b><br>
+Wing, tail, motor, propeller and battery calculations for RC aircraft and small drones, in one free desktop app.</p>
 
 <p align="center">
   <a href="https://github.com/BurkaX-0/GR-343/actions/workflows/ci.yml"><img src="https://github.com/BurkaX-0/GR-343/actions/workflows/ci.yml/badge.svg" alt="Tests and builds"></a>
@@ -15,9 +16,11 @@
 
 ![Performance page: thrust, drag, climb and endurance of a 2 kg trainer](docs/img/performance.webp)
 
+For RC modellers, drone builders and student UAV teams. You enter the geometry, motor, propeller and battery of a fixed-wing, multirotor or VTOL aircraft; it gives you stall speed, balance, top speed, climb, hover time and the battery left after a mission.
+
 ## Download
 
-Version 0.9.1 (beta). Free, works offline, in English and Turkish.
+Version 0.9.1, beta. Free and open source, 2 to 3 MB, no account, works offline, in English and Turkish.
 
 | System | File |
 |---|---|
@@ -27,11 +30,15 @@ Version 0.9.1 (beta). Free, works offline, in English and Turkish.
 
 [Checksums](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/SHA256SUMS.txt) | [All versions](https://github.com/BurkaX-0/GR-343/releases) | [What changed](CHANGELOG.md)
 
+There is no macOS version.
+
 The Windows installer is not code-signed, so SmartScreen and some antivirus programs may warn about an unknown file. Check that its SHA-256 matches [SHA256SUMS.txt](https://github.com/BurkaX-0/GR-343/releases/download/v0.9.1/SHA256SUMS.txt) (`Get-FileHash` in PowerShell) before you run it. If your antivirus names a specific threat, do not run the file; please open an issue with that name. On Linux, run `sudo apt install ./GR-343_0.9.1_amd64.deb` or `sudo dnf install ./GR-343-0.9.1-1.x86_64.rpm`.
 
 ## Try it in 30 seconds
 
 On the start screen, choose **1.5 kg quadcopter** under *Start from an example*: you should see a hover time of 14:00 min and a thrust-to-weight of 2.67. A 2 kg trainer and a VTOL with transition are there too. The project files, expected results and the test that checks them are in [examples](examples).
+
+![Start screen: new project or one of three examples](docs/img/start.webp)
 
 ## What it does
 
@@ -42,6 +49,8 @@ On the start screen, choose **1.5 kg quadcopter** under *Start from an example*:
 - **Multirotor:** hover time, range, thrust-to-weight, propeller and Kv search
 - **Performance and mission:** speeds, climb, take-off, V–n diagram, VTOL transition and battery budget
 
+It is for early design: small aircraft well below the speed of sound (Mach 0.8 at most, no shock waves). It does not replace wind-tunnel, thrust-stand or flight tests, and it does not model ice, rain, tilt-rotors or structural strength.
+
 Every page has a `?` button with the steps to follow and the choices that matter for a correct result.
 
 | | |
@@ -49,9 +58,19 @@ Every page has a `?` button with the steps to follow and the choices that matter
 | ![Flow around an airfoil](docs/img/airfoil.webp) | ![Aircraft with streamlines](docs/img/aircraft.webp) |
 | ![Multirotor hover results](docs/img/multirotor.webp) | ![VTOL mission and battery](docs/img/mission.webp) |
 
+## In the next version
+
+The pictures on this page were taken from the development version. These parts of it are **not in 0.9.1**:
+
+- Side menu in groups, with the main result of each page under its name. In 0.9.1 the menu is a plain list.
+- Dark appearance:
+
+  ![Performance page in the dark appearance](docs/img/performance-dark.webp)
+- A portable zip for Windows that runs without installing.
+
 ## Accuracy
 
-Results are compared with measurements and with established programs; most of these checks run on every change.
+Results are compared with measurements and with established programs; most of these checks run on every change. “High” means the app gives more than the measurement.
 
 | Model | Compared with | Range and settings | Difference | Blocking test in CI |
 |---|---|---|---|---|
@@ -85,12 +104,14 @@ The physics is in `crates/gr-core`, the interface between it and the app in `cra
 
 ## Feedback
 
-Found a wrong result or a bug? [Open an issue](https://github.com/BurkaX-0/GR-343/issues/new/choose). Thrust-stand and flight measurements are especially welcome: they are the best way to reduce the errors above. Plans are in [ROADMAP.md](ROADMAP.md) (Turkish).
+Found a wrong result or a bug? [Open an issue](https://github.com/BurkaX-0/GR-343/issues/new/choose). Thrust-stand and flight measurements are especially welcome: they are the best way to reduce the errors above. How to send them and how to help with the code: [CONTRIBUTING.md](CONTRIBUTING.md). Plans: [ROADMAP.md](ROADMAP.md). Security problems: [SECURITY.md](SECURITY.md).
 
 ## License and data
 
 The code is free software under the [GNU General Public License, version 3 or later](LICENSE): you may use, study, change and share it, and versions you share must stay open under the same terms. It comes without warranty. Your project files and results are yours.
 
 Airfoil and propeller data come from other sources and have their own terms and credits: [DATA-LICENSE.md](DATA-LICENSE.md).
+
+ΓR-343 is not affiliated with XFLR5 or eCalc. It does not read or write their project files.
 
 The name: Γ is circulation, the source of lift; 343 m/s is the speed of sound at 20 °C.
