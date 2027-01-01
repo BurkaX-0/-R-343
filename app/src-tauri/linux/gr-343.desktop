@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=Aircraft analysis
+GenericName[tr]=Uçak analizi
+Comment={{comment}}
+Comment[tr]=Kanat, pervane ve itki analizi
+Exec={{exec}}
+Icon={{icon}}
+Terminal=false
+Categories=Education;Engineering;
+Keywords=airfoil;wing;propeller;drone;multirotor;VTOL;aerodynamics;profil;kanat;pervane;aerodinamik;
+StartupWMClass={{exec}}

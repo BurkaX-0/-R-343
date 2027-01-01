@@ -43,10 +43,35 @@
     "longDescription": "Aerodynamics and electric propulsion analysis for fixed-wing, multirotor and VTOL aircraft.",
     "icon": [
       "icons/32x32.png",
+      "icons/64x64.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.png",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": {
+        "depends": ["libc6 (>= 2.35)"],
+        "recommends": ["xdg-utils"],
+        "section": "science",
+        "desktopTemplate": "linux/gr-343.desktop",
+        "files": {
+          "/usr/share/doc/gr-343/copyright": "linux/copyright",
+          "/usr/share/doc/gr-343/DATA-LICENSE.md": "../../DATA-LICENSE.md",
+          "/usr/share/doc/gr-343/OFL.txt": "../src/fonts/OFL-AtkinsonHyperlegibleNext.txt"
+        }
+      },
+      "rpm": {
+        "depends": ["libc.so.6(GLIBC_2.35)(64bit)"],
+        "recommends": ["xdg-utils"],
+        "desktopTemplate": "linux/gr-343.desktop",
+        "files": {
+          "/usr/share/doc/gr-343/copyright": "linux/copyright",
+          "/usr/share/doc/gr-343/DATA-LICENSE.md": "../../DATA-LICENSE.md",
+          "/usr/share/doc/gr-343/OFL.txt": "../src/fonts/OFL-AtkinsonHyperlegibleNext.txt"
+        }
+      }
+    },
     "windows": {
       "nsis": { "installMode": "currentUser", "installerHooks": "hooks.nsh" }
     }
