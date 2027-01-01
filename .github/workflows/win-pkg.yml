@@ -1,0 +1,202 @@
+name: win-pkg
+on:
+  push:
+    branches: [test/win2]
+
+jobs:
+  ref:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p gr-api --example devserver
+      - run: |
+          ./target/release/examples/devserver & sleep 2
+          cat > dump.mjs <<'J'
+          import fs from 'fs';
+          const out = {};
+          for (const f of fs.readdirSync('examples/requests').sort()) {
+            const d = JSON.parse(fs.readFileSync('examples/requests/' + f));
+            for (const [i, s] of d.steps.entries()) {
+              const r = await fetch('http://127.0.0.1:1421/api/' + s.cmd, { method: 'POST', body: JSON.stringify(s.args) });
+              out[`${f}#${i}:${s.cmd}`] = { status: r.status, body: await r.json(), expect: s.expect };
+            }
+          }
+          fs.writeFileSync('ref.json', JSON.stringify(out));
+          J
+          node dump.mjs; ls -l ref.json
+      - uses: actions/upload-artifact@v4
+        with: { name: ref, path: "ref.json\ndump.mjs" }
+
+  numbers:
+    needs: ref
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p gr-core -p gr-api
+      - run: cargo build --release -p gr-api --example devserver
+      - uses: actions/download-artifact@v4
+        with: { name: ref, path: ref }
+      - shell: bash
+        run: |
+          cp ref/dump.mjs .
+          ./target/release/examples/devserver.exe & sleep 3
+          node dump.mjs
+          cat > cmp.mjs <<'J'
+          import fs from 'fs';
+          const L = JSON.parse(fs.readFileSync('ref/ref.json')), W = JSON.parse(fs.readFileSync('ref.json'));
+          for (const k of Object.keys(L)) {
+            let n = 0, same = 0, other = 0; const bad = []; let max = [0, ''];
+            const walk = (a, b, p) => {
+              if (typeof a === 'number' && typeof b === 'number') {
+                n++; if (a === b) { same++; return; }
+                const r = Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));
+                if (r > max[0]) max = [r, p, a, b];
+                if (r > 1e-6) bad.push([r, p, a, b]);
+              } else if (a && b && typeof a === 'object' && typeof b === 'object') {
+                for (const q of new Set([...Object.keys(a), ...Object.keys(b)])) walk(a[q], b[q], p + '.' + q);
+              } else if (a !== b) { other++; console.log('DIFF', p, a, b); }
+            };
+            walk(L[k].body, W[k].body, '');
+            console.log(`CMP ${k} status ${L[k].status}/${W[k].status} numbers ${n} identical ${same} over1e-6 ${bad.length} nonnumeric ${other} max ${max.join(' ')}`);
+            bad.sort((x, y) => Math.abs(y[2] - y[3]) - Math.abs(x[2] - x[3]));
+            for (const b of bad.slice(0, 8)) console.log('  CMPBAD', b.join(' '));
+            for (const p of Object.keys(L[k].expect)) {
+              const g = o => p.split('.').reduce((v, q) => v?.[q], o);
+              console.log(`  CMPEXP ${p} linux ${g(L[k].body)} windows ${g(W[k].body)} expected ${L[k].expect[p]}`);
+            }
+          }
+          J
+          node cmp.mjs
+
+  package:
+    runs-on: windows-latest
+    defaults: { run: { shell: pwsh } }
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - name: helpers
+        run: |
+          @'
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          function Scan($f) {
+            $o = & $mp -Scan -ScanType 3 -File $f -DisableRemediation 2>&1; $c = $LASTEXITCODE
+            "SCAN $(Split-Path $f -Leaf) exit=$c $(($o | Select-String 'threat|found|error|CmdTool') -join ' | ')"
+          }
+          function Sil($exe, $arg) { $p = Start-Process $exe $arg -Wait -PassThru; "RUN $(Split-Path $exe -Leaf) $arg exit=$($p.ExitCode)"; Start-Sleep 5 }
+          function State($t) {
+            "STATE ===== $t"
+            foreach ($d in "$env:LOCALAPPDATA\GR-343", 'C:\GRtest', "$env:LOCALAPPDATA\com.burkax.gr343", "$env:APPDATA\com.burkax.gr343") {
+              "STATE dir $d exists=$(Test-Path $d)"
+              if ((Test-Path $d) -and $d -notmatch 'com.burkax') { Get-ChildItem $d -Recurse -File | % { $v = $_.VersionInfo; "STATE   $($_.FullName) $($_.Length) company='$($v.CompanyName)' product='$($v.ProductName)' ver='$($v.ProductVersion)' sig=$((Get-AuthenticodeSignature $_.FullName).Status)" } }
+            }
+            foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GR-343', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GR-343', 'HKCU:\Software\burkax', 'HKCU:\Software\burkax\GR-343', 'HKCU:\Software\BurkaX-0', 'HKCU:\Software\BurkaX-0\GR-343') {
+              if (Test-Path $k) { $i = Get-Item $k; "STATE key $k"; $i.GetValueNames() | % { "STATE     [$_] = $($i.GetValue($_))" } } else { "STATE key $k yok" }
+            }
+            Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:USERPROFILE\Desktop", "$env:PUBLIC\Desktop" -Recurse -Filter '*343*' -EA 0 | % { $s = (New-Object -ComObject WScript.Shell).CreateShortcut($_.FullName); "STATE lnk $($_.FullName) -> $($s.TargetPath)" }
+          }
+          '@ | Set-Content C:\h.ps1
+      - name: Defender durumu ve kontrol
+        run: |
+          . C:\h.ps1
+          & $mp -SignatureUpdate | Out-Host
+          Get-MpComputerStatus | fl AM*Version, AMRunningMode, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, SmartAppControlState
+          Get-MpPreference | fl MAPSReporting, CloudBlockLevel, SubmitSamplesConsent, DisableBlockAtFirstSeen, DisableRealtimeMonitoring, ExclusionPath, PUAProtection
+          & $mp -ValidateMapsConnection | Out-Host
+          "MAPS exit $LASTEXITCODE"
+          # Taramanın gerçekten çalıştığının kanıtı: EICAR deneme dosyası
+          $e = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          New-Item -ItemType Directory C:\av | Out-Null
+          [IO.File]::WriteAllText('C:\av\eicar.com', $e)
+          Scan C:\av\eicar.com
+          Remove-Item C:\av\eicar.com
+          exit 0
+      - name: Yayımlanan 0.9.1
+        run: |
+          . C:\h.ps1
+          New-Item -ItemType Directory C:\old | Out-Null
+          gh release download v0.9.1 -R $env:GITHUB_REPOSITORY -p '*.exe' -p 'SHA256SUMS.txt' -D C:\old
+          Get-Content C:\old\SHA256SUMS.txt
+          (Get-FileHash C:\old\*.exe).Hash.ToLower()
+          Scan C:\old\GR-343_0.9.1_x64-setup.exe
+      - run: npm ci
+        working-directory: app
+      - name: Yeni yapı
+        working-directory: app
+        run: |
+          '{"version":"0.9.2"}' | Set-Content C:\v.json
+          npx tauri build --bundles nsis --config C:\v.json
+      - name: NSIS betiği
+        run: |
+          $d = (Get-ChildItem target/release/nsis -Recurse -Filter installer.nsi)[0].DirectoryName
+          Get-ChildItem $d -Recurse | % { $_.FullName }
+          "===== webview2"; Get-Content $d/webview2.nsh -EA 0
+          "===== process"; Get-Content $d/process.nsh -EA 0
+          "===== defines"; Select-String -Path $d/installer.nsi -Pattern '^!define'| % Line
+      - name: Yeni dosyaların taraması
+        run: |
+          . C:\h.ps1
+          New-Item -ItemType Directory C:\new, C:\new\p | Out-Null
+          Copy-Item target/release/bundle/nsis/*.exe C:\new
+          Copy-Item target/release/gr-343.exe, LICENSE C:\new\p
+          Compress-Archive C:\new\p\* C:\new\GR-343_0.9.2_x64-portable.zip
+          Get-ChildItem C:\new -Recurse -File | % { "$($_.Name) $($_.Length) company='$($_.VersionInfo.CompanyName)' product='$($_.VersionInfo.ProductName)'"; Scan $_.FullName }
+      - name: Kur, üstüne kur, kaldır
+        run: |
+          . C:\h.ps1
+          $o = 'C:\old\GR-343_0.9.1_x64-setup.exe'; $n = 'C:\new\GR-343_0.9.2_x64-setup.exe'
+          State 'baslangic'
+          Sil $o '/S'; State 'A1 0.9.1 kuruldu'
+          $p = Start-Process "$env:LOCALAPPDATA\GR-343\gr-343.exe" -PassThru; Start-Sleep 15
+          "APP 0.9.1 hasExited=$($p.HasExited) title='$((Get-Process -Id $p.Id -EA 0).MainWindowTitle)'"
+          Sil $n '/S'; "APP hala acik: $(-not $p.HasExited)"
+          State 'A2 ustune yeni (uygulama acikken)'
+          Sil "$env:LOCALAPPDATA\GR-343\uninstall.exe" '/S'; State 'A3 kaldirildi'
+          Remove-Item HKCU:\Software\burkax, HKCU:\Software\BurkaX-0 -Recurse -EA 0
+          Sil $o '/S /D=C:\GRtest'; State 'B1 0.9.1 ozel klasor'
+          Sil $n '/S'; State 'B2 ustune yeni'
+          Sil ((Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GR-343).UninstallString.Trim('"')) '/S'; State 'B3 kaldirildi'
+          Remove-Item C:\GRtest, "$env:LOCALAPPDATA\GR-343" -Recurse -Force -EA 0
+          Remove-Item HKCU:\Software\burkax, HKCU:\Software\BurkaX-0 -Recurse -EA 0
+          Sil $n '/S'; State 'C1 temiz yeni'
+          Sil "$env:LOCALAPPDATA\GR-343\uninstall.exe" '/S /DELETEAPPDATA'; State 'C2 kaldirildi, veriyi sil'
+          exit 0
+      - name: Ev bilgisayarı ayarlarıyla (gerçek zamanlı + bulut + internet işareti)
+        run: |
+          . C:\h.ps1
+          (Get-MpPreference).ExclusionPath | % { Remove-MpPreference -ExclusionPath $_ }
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -CloudBlockLevel High -CloudExtendedTimeout 50 -PUAProtection Enabled
+          # Yaygınlık kuralı yalnız kayıt kipinde: az bilinen dosya olarak görülüyor mu
+          Add-MpPreference -AttackSurfaceReductionRules_Ids 01443614-cd74-433a-b99e-2ecdc07bfc25 -AttackSurfaceReductionRules_Actions AuditMode
+          Start-Sleep 20
+          Get-MpComputerStatus | fl RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled
+          Get-MpPreference | fl MAPSReporting, CloudBlockLevel, SubmitSamplesConsent, DisableBlockAtFirstSeen, ExclusionPath
+          & $mp -ValidateMapsConnection | Out-Host
+          $t0 = Get-Date
+          New-Item -ItemType Directory C:\dl | Out-Null
+          foreach ($f in 'C:\old\GR-343_0.9.1_x64-setup.exe', 'C:\new\GR-343_0.9.2_x64-setup.exe') {
+            $c = "C:\dl\$(Split-Path $f -Leaf)"; Copy-Item $f $c
+            Set-Content $c -Stream Zone.Identifier "[ZoneTransfer]`nZoneId=3`nHostUrl=https://github.com/BurkaX-0/GR-343/releases"
+            Scan $c
+            Sil $c '/S'
+            $p = Start-Process "$env:LOCALAPPDATA\GR-343\gr-343.exe" -PassThru; Start-Sleep 20
+            "APP hasExited=$($p.HasExited)"; Stop-Process $p -EA 0; Start-Sleep 2
+            Sil "$env:LOCALAPPDATA\GR-343\uninstall.exe" '/S'
+          }
+          "TEHDIT sayisi: $(@(Get-MpThreatDetection).Count)"
+          Get-MpThreatDetection | fl ThreatID, Resources, ProcessName
+          Get-WinEvent 'Microsoft-Windows-Windows Defender/Operational' -EA 0 | ? { $_.TimeCreated -gt $t0 } | % { "EVT $($_.Id) $(($_.Message -replace '\s+', ' ').Substring(0, [math]::Min(420, ($_.Message -replace '\s+', ' ').Length)))" }
+          # Kontrol: bu ayarlarla gerçek zamanlı koruma EICAR'ı yakalıyor mu
+          $e = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          try { [IO.File]::WriteAllText('C:\dl\e.com', $e) } catch { "EICAR yazma: $_" }
+          Start-Sleep 8
+          try { "EICAR okuma: $((Get-Content C:\dl\e.com -EA Stop).Length)" } catch { "EICAR engellendi: $_" }
+          "TEHDIT sayisi: $(@(Get-MpThreatDetection).Count)"
+          exit 0
