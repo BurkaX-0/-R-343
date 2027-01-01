@@ -11,6 +11,7 @@ import { saveText } from "./files";
 import { AirfoilData, InviscidResult, PolarPoint, ViscousResult, call } from "./api";
 import { Plot, Series } from "./plot";
 import { Strings } from "./i18n";
+import { POLAR_COLORS, seriesColor } from "./theme";
 
 // Tipografik eksi işareti (U+2212)
 const num = (v: number, d: number) => v.toFixed(d).replace("-", "\u2212");
@@ -24,7 +25,6 @@ export function fmtRe(re: number): string {
   return `${m.toFixed(2).replace(/\.?0+$/, "")}·10${String(e).split("").map((c) => SUP[+c]).join("")}`;
 }
 
-const POLAR_COLORS = ["#2a5c8a", "#d4461a", "#3d7a4a", "#7a5899", "#8a6a1c", "#1e2833"];
 
 type Mode = "inviscid" | "viscous";
 type View = "point" | "flow" | "polar";
@@ -339,7 +339,7 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
       const ok = p.pts.filter((q) => q.converged);
       const xs = ok.map((q) => (key === "cdCl" ? q.cd : q.alpha));
       const ys = ok.map((q) => (key === "alphaCl" || key === "cdCl" ? q.cl : key === "alphaCm" ? q.cm : q.cl / q.cd));
-      return { x: xs, y: ys, color: p.color, markers: true, width: 1.3 } as Series;
+      return { x: xs, y: ys, color: seriesColor(p.color), markers: true, width: 1.3 } as Series;
     });
 
   // Sınır tabakası grafiği için ölçek: durma noktası civarındaki tekil
@@ -658,7 +658,7 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
                 <ul class="polar-list">
                   {polars.map((p) => (
                     <li key={p.label}>
-                      <span class="swatch" style={{ background: p.color }} />
+                      <span class="swatch" style={{ background: seriesColor(p.color) }} />
                       {p.label}
                       {p.pts.some((q) => !q.converged) && <small> ({p.pts.filter((q) => !q.converged).length} {t.unconvergedPts})</small>}
                       <button class="link" onClick={() => setPolars((ps) => ps.filter((q) => q.label !== p.label))}>
@@ -688,7 +688,7 @@ export function AirfoilWorkspace({ t, active }: { t: Strings; active: boolean })
                       const opt = (v: number | null | undefined, d: number) => (v == null ? "—" : num(v, d));
                       return (
                         <tr key={p.label}>
-                          <td><span class="swatch" style={{ background: p.color }} /></td>
+                          <td><span class="swatch" style={{ background: seriesColor(p.color) }} /></td>
                           {s ? (
                             <>
                               <td>

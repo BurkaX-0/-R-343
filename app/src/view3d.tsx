@@ -109,7 +109,7 @@ export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, col
         onKeyDown={onKey}
       >
         {quads.map((q, k) => (
-          <path key={k} d={q.d} fill={q.fill} stroke={q.line ? "var(--data)" : "var(--ink)"} stroke-width={q.line ? 0.9 : 0.35} stroke-linejoin="round" />
+          <path key={k} d={q.d} fill={q.fill} stroke={q.line ? "var(--data)" : "var(--wire)"} stroke-width={q.line ? 0.9 : 0.35} stroke-linejoin="round" />
         ))}
       </svg>
       <figcaption>

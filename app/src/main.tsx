@@ -17,6 +17,7 @@ import { Help, HelpKey } from "./help";
 import { Notice } from "./notice";
 import { clearSummaries, isOld, useSummaries } from "./summary";
 import { Units, useUnits } from "./unitsys";
+import { Theme, useTheme } from "./theme";
 
 // Çevrilebilir düz metin anahtarları (sayı alan işlevler hariç)
 type Key = { [K in keyof Strings]: Strings[K] extends string ? K : never }[keyof Strings];
@@ -347,6 +348,7 @@ class Guard extends Component<{ t: Strings; children: ComponentChildren }, { fai
 
 function Settings({ t, lang, setLang, onClose }: { t: Strings; lang: Lang; setLang: (l: Lang) => void; onClose: () => void }) {
   const [units, setUnits] = useUnits();
+  const [theme, setTheme] = useTheme();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     box.current?.querySelector("select")?.focus();
@@ -361,6 +363,14 @@ function Settings({ t, lang, setLang, onClose }: { t: Strings; lang: Lang; setLa
         <select value={lang} onChange={(e) => setLang((e.currentTarget as HTMLSelectElement).value as Lang)}>
           <option value="en">English</option>
           <option value="tr">Türkçe</option>
+        </select>
+      </label>
+      <label>
+        {t.theme}
+        <select value={theme} onChange={(e) => setTheme(e.currentTarget.value as Theme)}>
+          <option value="light">{t.themeLight}</option>
+          <option value="dark">{t.themeDark}</option>
+          <option value="system">{t.themeSystem}</option>
         </select>
       </label>
       <label>

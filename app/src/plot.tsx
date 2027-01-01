@@ -164,7 +164,7 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
               {s.markers &&
                 s.x.map((v, k) =>
                   Number.isFinite(v) && Number.isFinite(s.y[k]) ? (
-                    <circle key={k} cx={X(v)} cy={Y(s.y[k])} r={2.6} fill="#fff" stroke={s.color ?? "var(--data)"} stroke-width={1.3} />
+                    <circle key={k} cx={X(v)} cy={Y(s.y[k])} r={2.6} fill="var(--paper)" stroke={s.color ?? "var(--data)"} stroke-width={1.3} />
                   ) : null,
                 )}
             </g>
@@ -184,7 +184,7 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
           <g class="legend">
             {legend.map(({ s, x, row }, i) => (
               <g key={i} transform={`translate(${x}, ${12 + row * 15})`}>
-                {s.noLine ? <circle cx={11} cy={-4} r={2.6} fill="#fff" stroke={s.color ?? "var(--data)"} stroke-width={1.3} /> : <line x1={0} x2={22} y1={-4} y2={-4} stroke={s.color ?? "var(--data)"} stroke-width={s.width ?? 1.5} stroke-dasharray={s.dash} />}
+                {s.noLine ? <circle cx={11} cy={-4} r={2.6} fill="var(--paper)" stroke={s.color ?? "var(--data)"} stroke-width={1.3} /> : <line x1={0} x2={22} y1={-4} y2={-4} stroke={s.color ?? "var(--data)"} stroke-width={s.width ?? 1.5} stroke-dasharray={s.dash} />}
                 <text x={28} y={0}>
                   {s.label}
                 </text>

@@ -34,6 +34,17 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
     window.print().map_err(|e| e.to_string())
 }
 
+/// Pencere başlığının tonu; "system" ve tanınmayan değerler sisteme uyar
+#[tauri::command]
+fn set_theme(window: tauri::WebviewWindow, theme: String) -> Result<(), String> {
+    let t = match theme.as_str() {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    };
+    window.set_theme(t).map_err(|e| e.to_string())
+}
+
 /// Sürüm sayfasını varsayılan tarayıcıda açar. Adres sabittir; arayüzden
 /// adres alınmaz ve uygulama kendiliğinden ağa bağlanmaz.
 #[tauri::command]
@@ -50,7 +61,7 @@ fn open_releases() -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![call, save_text, print_page, open_releases])
+        .invoke_handler(tauri::generate_handler![call, save_text, print_page, set_theme, open_releases])
         .run(tauri::generate_context!())
         .expect("ΓR-343 failed to start");
 }
