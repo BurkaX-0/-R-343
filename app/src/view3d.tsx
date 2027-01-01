@@ -1,6 +1,6 @@
 // Bağımlılıksız 3D görünüm: dörtgen ağ, dik izdüşüm, ressam algoritması.
 // Fareyle sürükleyerek döndürülür; paneller isteğe bağlı değerle renklenir.
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 interface Props {
   /** (nc+1)×(ns+1) ızgara noktaları, satır = veter istasyonu */
@@ -24,11 +24,21 @@ const LIGHT = [0xe6, 0xea, 0xed];
 const DATA = [0x2a, 0x5c, 0x8a];
 const mix = (t: number) => `rgb(${LIGHT.map((c, k) => Math.round(c + (DATA[k] - c) * t)).join(",")})`;
 
-export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, color, lines = [], height, label, resetLabel }: Props) {
+export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, color, lines = [], height: base, label, resetLabel }: Props) {
   const [az, setAz] = useState(235);
   const [el, setEl] = useState(38);
   const drag = useRef<{ x: number; y: number; az: number; el: number } | null>(null);
-  const width = 640;
+  // Çizim kutunun gerçek genişliğine sığdırılır
+  const box = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(640);
+  useEffect(() => {
+    if (!box.current) return;
+    const ro = new ResizeObserver((r) => r[0].contentRect.width > 0 && setWidth(Math.max(200, r[0].contentRect.width)));
+    ro.observe(box.current);
+    return () => ro.disconnect();
+  }, []);
+
+  const height = Math.round(base * Math.min(1.5, Math.max(1, width / 800)));
 
   const a = (az * Math.PI) / 180;
   const e = (el * Math.PI) / 180;
@@ -95,7 +105,7 @@ export function View3D({ pts = [], nc = 0, ns = 0, quads: freeQuads, values, col
   };
 
   return (
-    <figure class="view3d">
+    <figure class="view3d" ref={box}>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         width="100%"

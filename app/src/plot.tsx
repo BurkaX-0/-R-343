@@ -54,7 +54,9 @@ function extent(series: Series[], key: "x" | "y"): [number, number] {
   let hi = -Infinity;
   for (const s of series) for (const v of s[key]) if (Number.isFinite(v)) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
   if (!Number.isFinite(lo)) return [0, 1];
-  if (hi - lo < 1e-12) return [lo - 0.5, hi + 0.5];
+  // Sabit seri: yuvarlama gürültüsü eksene yayılmasın
+  const size = Math.max(Math.abs(lo), Math.abs(hi));
+  if (hi - lo <= 1e-6 * size) return [lo - (0.1 * size || 0.5), hi + (0.1 * size || 0.5)];
   const pad = (hi - lo) * 0.05;
   return [lo - pad, hi + pad];
 }
@@ -72,7 +74,7 @@ function trace(s: Series, X: (v: number) => number, Y: (v: number) => number): s
   return d;
 }
 
-export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, height, xDomain, yDomain }: Props) {
+export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, height: base, xDomain, yDomain }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const clipId = useRef(`plotclip${++clipCounter}`).current;
@@ -94,11 +96,20 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
     legend.push({ s, x: lx, row });
     lx += w;
   }
+  // Geniş pencerede grafik yassılmasın
+  const height = Math.round(base * Math.min(1.5, Math.max(1, width / 800)));
   const m = { l: 52, r: 14, t: 20 + 15 * row, b: 38 };
-  const pw = width - m.l - m.r;
   const ph = height - m.t - m.b;
   let [x0, x1] = xDomain ?? extent(series, "x");
   let [y0, y1] = yDomain ?? extent(series, "y");
+  const yTicks = () => ticks(y0, y1, Math.min(9, Math.max(3, Math.floor(ph / 40))));
+  const stepOf = (v: number[]) => (v.length > 1 ? v[1] - v[0] : 1);
+  if (!equalAspect) {
+    // Uzun sayılar (ör. Re) soldan kesilmesin
+    const v = yTicks();
+    m.l = Math.max(52, 12 + 6.4 * Math.max(0, ...v.map((x) => fmt(x, stepOf(v)).length)));
+  }
+  const pw = width - m.l - m.r;
   if (equalAspect) {
     // Birim başına aynı piksel: dar olan ekseni genişlet
     const sx = pw / (x1 - x0);
@@ -115,10 +126,10 @@ export function Plot({ title, series, xLabel, yLabel, invertY, equalAspect, heig
   }
   const X = (v: number) => m.l + ((v - x0) / (x1 - x0)) * pw;
   const Y = (v: number) => (invertY ? m.t + ((v - y0) / (y1 - y0)) * ph : m.t + ph - ((v - y0) / (y1 - y0)) * ph);
-  const xt = ticks(x0, x1, Math.max(3, Math.floor(pw / 80)));
-  const yt = ticks(y0, y1, Math.max(3, Math.floor(ph / 40)));
-  const xs = xt.length > 1 ? xt[1] - xt[0] : 1;
-  const ys = yt.length > 1 ? yt[1] - yt[0] : 1;
+  const xt = ticks(x0, x1, Math.min(12, Math.max(3, Math.floor(pw / 80))));
+  const yt = yTicks();
+  const xs = stepOf(xt);
+  const ys = stepOf(yt);
 
   return (
     <div ref={ref} class="plot">
