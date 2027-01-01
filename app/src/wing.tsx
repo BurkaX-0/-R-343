@@ -11,7 +11,8 @@ import { Plot, Series } from "./plot";
 import { View3D } from "./view3d";
 import { Strings } from "./i18n";
 
-export const num = (v: number, d: number) => v.toFixed(d).replace("-", "\u2212");
+/** Hesap null (sonsuz ya da tanımsız) döndürürse sayfa çökmesin */
+export const num = (v: number | null | undefined, d: number) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d).replace("-", "\u2212"));
 /** α aralığı; boş, ters ya da aşırı uzun aralık sessizce kırpılmaz */
 export function alphaList(from: number, to: number, step: number, limit: number): number[] {
   const n = Math.floor((to - from) / step + 1e-9) + 1;

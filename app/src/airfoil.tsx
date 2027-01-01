@@ -125,7 +125,7 @@ export function AirfoilWorkspace({ t, active, rows, setRows }: { t: Strings; act
     if (key === foilKey.current) return;
     const id = ++foilReq.current;
     const req =
-      source === "file" && fileText
+      source === "file" && fileText !== null
         ? call<AirfoilData>("load_dat", { text: fileText, panels })
         : source === "lib"
           ? call<AirfoilData>("lib_load", { id: libId, panels })
@@ -139,6 +139,7 @@ export function AirfoilWorkspace({ t, active, rows, setRows }: { t: Strings; act
     if (!baseFoil) return;
     if (!editActive) {
       setFoil(baseFoil);
+      setError((e) => (e === "@invalidNumbers" || e === "@noCamberToScale" ? null : e));
       return;
     }
     const tT = editT.trim() === "" ? NaN : parseNum(editT) / 100;

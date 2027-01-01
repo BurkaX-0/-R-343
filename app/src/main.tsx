@@ -236,6 +236,8 @@ function ModuleShell({ t, lang }: { t: Strings; lang: Lang }) {
       }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
+      // Arama kutusunda Ctrl+Z yazıyı geri alır, projeyi değil
+      if ((k === "z" || k === "y") && (e.target as HTMLElement).matches?.('input[type="search"]')) return;
       if (k === "s") void saveProject();
       else if (k === "p") void printRef.current();
       else if (k === "z" && !e.shiftKey) undo();

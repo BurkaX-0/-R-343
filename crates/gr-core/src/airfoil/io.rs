@@ -3,21 +3,44 @@
 use super::{Airfoil, GeometryError};
 
 fn numbers(line: &str) -> Option<(f64, f64)> {
-    // Koordinat satırı tam iki sayıdır; başka satırlar (parametre, başlık) atlanır.
-    // Fortran üssü (1.0D-03) de kabul edilir.
-    let mut it = line.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty());
+    // Koordinat satırı iki sayıdır; üçüncü sütun yalnız z = 0 ise kabul edilir.
+    // Başka satırlar (parametre, başlık) atlanır. Fortran üssü (1.0D-03) ve
+    // ondalık virgül ("0,95 0,012" ya da "0,95;0,012") de okunur.
+    let comma_decimal = !line.contains('.') && line.split(|c: char| c.is_whitespace() || c == ';').filter(|t| !t.is_empty()).all(|t| t.matches(',').count() == 1 && !t.starts_with(',') && !t.ends_with(','))
+        && line.split(|c: char| c.is_whitespace() || c == ';').filter(|t| !t.is_empty()).count() >= 2;
+    let owned = if comma_decimal { line.replace(',', ".") } else { line.replace(',', " ") };
+    let mut it = owned.split(|c: char| c.is_whitespace() || c == ';').filter(|t| !t.is_empty());
     let num = |t: &str| t.replace(['D', 'd'], "E").parse::<f64>().ok().filter(|v| v.is_finite());
     let a = num(it.next()?)?;
     let b = num(it.next()?)?;
-    if it.next().is_some() {
+    if it.next().is_some_and(|t| num(t) != Some(0.0)) || it.next().is_some() {
         return None;
     }
     Some((a, b))
 }
 
+/// Lednicer sayı satırı; ardından yazı gelebilir ("41. 41. UPPER LOWER")
+fn counts(line: &str) -> Option<(f64, f64)> {
+    let mut it = line.split_whitespace();
+    let (a, b) = (it.next()?.parse::<f64>().ok()?, it.next()?.parse::<f64>().ok()?);
+    (it.all(|t| t.parse::<f64>().is_err()) && a > 1.5 && b > 1.5 && a.fract() == 0.0 && b.fract() == 0.0).then_some((a, b))
+}
+
+/// Kapalı eğrinin alanı; sıfıra yakınsa noktalar bir profil çevresi değildir
+fn outline(a: Airfoil) -> Result<Airfoil, GeometryError> {
+    let n = a.len();
+    let area: f64 = (0..n).map(|i| a.x[i] * a.y[(i + 1) % n] - a.x[(i + 1) % n] * a.y[i]).sum::<f64>() / 2.0;
+    let (lo, hi) = a.x.iter().fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+    if area.abs() < 1e-3 * (hi - lo).powi(2) {
+        return Err(GeometryError::Parse("points do not enclose an airfoil".into()));
+    }
+    Ok(a)
+}
+
 /// Biçimi otomatik tanır. Lednicer: ikinci satır nokta sayıları (ör. "61. 61.")
 /// ve iki yüzey ayrı ayrı hücum kenarından firar kenarına yazılır.
 pub fn parse_dat(text: &str) -> Result<Airfoil, GeometryError> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if lines.is_empty() {
         return Err(GeometryError::Parse("empty file".into()));
@@ -26,7 +49,8 @@ pub fn parse_dat(text: &str) -> Result<Airfoil, GeometryError> {
         Some(_) => (String::from("Unnamed"), &lines[..]),
         None => (lines[0].to_string(), &lines[1..]),
     };
-    let pts: Vec<(f64, f64)> = body.iter().filter_map(|l| numbers(l)).collect();
+    let head = body.first().and_then(|l| counts(l));
+    let pts: Vec<(f64, f64)> = head.into_iter().chain(body.iter().skip(usize::from(head.is_some())).filter_map(|l| numbers(l))).collect();
     if pts.is_empty() {
         return Err(GeometryError::Parse("no coordinates".into()));
     }
@@ -55,10 +79,10 @@ pub fn parse_dat(text: &str) -> Result<Airfoil, GeometryError> {
             x.push(a);
             y.push(b);
         }
-        Airfoil::new(name, x, y)
+        Airfoil::new(name, x, y).and_then(outline)
     } else {
         let (x, y): (Vec<f64>, Vec<f64>) = pts.into_iter().unzip();
-        Airfoil::new(name, x, y)
+        Airfoil::new(name, x, y).and_then(outline)
     }
 }
 
@@ -104,6 +128,29 @@ mod tests {
         for i in 0..a.len() {
             assert!((a.x[i] - b.x[i]).abs() < 1e-12 && (a.y[i] - b.y[i]).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn accepts_common_variants() {
+        let a = naca("2412", 40, false).unwrap();
+        let plain = to_selig(&a);
+        for v in [plain.replace('.', ","), plain.replace('\n', "\r"), plain.replace('\n', " 0.0\n").replacen(" 0.0", "", 1)] {
+            let b = parse_dat(&v).unwrap();
+            assert_eq!(a.len(), b.len());
+            assert!((a.y[10] - b.y[10]).abs() < 1e-6);
+        }
+        let le = 40;
+        let mut txt = String::from("X\n41. 41. UPPER LOWER\n");
+        for i in (0..=le).rev().chain(le..a.len()) {
+            txt.push_str(&format!("{} {}\n", a.x[i], a.y[i]));
+        }
+        assert_eq!(parse_dat(&txt).unwrap().len(), a.len());
+    }
+
+    #[test]
+    fn rejects_points_that_are_not_an_outline() {
+        let flat: String = (0..40).map(|i| format!("{} 0.0\n", ((i as f64 / 39.0) * 2.0 - 1.0).abs())).collect();
+        assert!(parse_dat(&flat).is_err());
     }
 
     #[test]

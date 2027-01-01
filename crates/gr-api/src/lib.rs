@@ -690,6 +690,9 @@ pub fn dispatch(cmd: &str, input: Value) -> Result<Value, String> {
                 if ![f.length, f.width, f.height].iter().all(|v| v.is_finite() && *v > 0.0) || f.length < f.width.max(f.height) {
                     return Err("fuselage length, width and height must be positive, length the largest".into());
                 }
+                if f.length > 100.0 {
+                    return Err(format!("fuselage length out of range (0–100 m): {}", f.length));
+                }
                 let f = gr_core::wing::fuselage::Fuselage { length: f.length, width: f.width, height: f.height, roundness: f.roundness, laminar: f.laminar };
                 let cda = f.cda(a.speed, nu);
                 p.body = f.moment_slopes(area, p.reference.mac, p.reference.span);
