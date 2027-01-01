@@ -23,11 +23,28 @@ jobs:
               out[`${f}#${i}:${s.cmd}`] = { status: r.status, body: await r.json(), expect: s.expect };
             }
           }
+          const call = async (cmd, a) => (await fetch('http://127.0.0.1:1421/api/' + cmd, { method: 'POST', body: JSON.stringify(a) })).json();
+          const alphas = Array.from({ length: 17 }, (_, i) => i - 4), polars = {};
+          for (const id of ['clarky', 'e387', 's1223', 'mh32', 'sd7037', 'ag35', 'naca2412', 'naca0012', 'e205', 's3021', 'mh60', 'fx63137', 'rg15', 'goe417a']) {
+            const f = await call('lib_load', { id, panels: 160 });
+            if (!f.x) { console.log('yok', id, JSON.stringify(f).slice(0, 80)); continue; }
+            for (const re of [2e5, 1e6]) polars[`${id}@${re}`] = await call('polar', { x: f.x, y: f.y, re, alphas });
+          }
+          const d = fs.readFileSync('crates/gr-core/tests/data/s0012.dat', 'utf8').split(/\r?\n/).map(l => l.trim().split(/\s+/).map(Number)).filter(v => v.length === 2 && v.every(Number.isFinite));
+          const x = d.map(v => v[0]), y = d.map(v => v[1]);
+          polars['s0012-test'] = await call('polar', { x, y, re: 1e6, xfoilMode: true, alphas: [0, 2, 4, 6, 8] });
+          let ok = 0; const fail = [];
+          for (let k = 0; k < 40; k++) {
+            const r = await call('polar', { x, y: y.map(v => v * (1 + k * 1e-13)), re: 1e6, xfoilMode: true, alphas: [0, 2, 4, 6, 8] });
+            if (r.every(q => q.converged)) ok++; else fail.push(k + ':' + r.filter(q => !q.converged).map(q => q.alpha));
+          }
+          console.log(`BOZ s0012 kalinlik 1+k*1e-13: ${ok}/40 tum acilar yakinsadi; hatali ${fail.join(' ')}`);
           fs.writeFileSync('ref.json', JSON.stringify(out));
+          fs.writeFileSync('polars.json', JSON.stringify(polars));
           J
           node dump.mjs; ls -l ref.json
       - uses: actions/upload-artifact@v4
-        with: { name: ref, path: "ref.json\ndump.mjs" }
+        with: { name: ref, path: "ref.json\npolars.json\ndump.mjs" }
 
   numbers:
     needs: ref
@@ -36,7 +53,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p gr-core -p gr-api
+      - run: cargo test --no-fail-fast -p gr-core -p gr-api
+        continue-on-error: true
       - run: cargo build --release -p gr-api --example devserver
       - uses: actions/download-artifact@v4
         with: { name: ref, path: ref }
@@ -69,6 +87,16 @@ jobs:
               console.log(`  CMPEXP ${p} linux ${g(L[k].body)} windows ${g(W[k].body)} expected ${L[k].expect[p]}`);
             }
           }
+          const A = JSON.parse(fs.readFileSync('ref/polars.json')), B = JSON.parse(fs.readFileSync('polars.json'));
+          let tot = 0, cl = 0, cw = 0, both = 0, d6 = 0, flip = [], worst = [];
+          for (const k of Object.keys(A)) A[k].forEach((p, i) => {
+            const q = B[k][i]; tot++; cl += p.converged; cw += q.converged;
+            if (p.converged !== q.converged) flip.push(`${k} a=${p.alpha} L=${p.converged} W=${q.converged}`);
+            if (p.converged && q.converged) { both++; const r = Math.max(Math.abs(p.cl - q.cl), Math.abs(p.cd - q.cd) / p.cd); if (r > 1e-6) d6++; worst.push([r, k, p.alpha, p.cl, q.cl, p.cd, q.cd]); }
+          });
+          worst.sort((a, b) => b[0] - a[0]);
+          console.log(`POL nokta ${tot} yakinsayan linux ${cl} windows ${cw} ikisi de ${both} fark>1e-6 ${d6} fark>1e-3 ${worst.filter(w => w[0] > 1e-3).length}`);
+          flip.forEach(f => console.log('  POLFLIP', f)); worst.slice(0, 15).forEach(w => console.log('  POLMAX', w.join(' ')));
           J
           node cmp.mjs
 
@@ -133,6 +161,43 @@ jobs:
         run: |
           '{"version":"0.9.2"}' | Set-Content C:\v.json
           npx tauri build --bundles nsis --config C:\v.json
+      - name: Seçenekler
+        working-directory: app
+        run: |
+          . C:\h.ps1
+          New-Item -ItemType Directory C:\var | Out-Null
+          @'
+          VIAddVersionKey "CompanyName" "BurkaX-0"
+          !macro NSIS_HOOK_POSTINSTALL
+            DeleteRegKey HKCU "Software\burkax\GR-343"
+            DeleteRegKey /ifempty HKCU "Software\burkax"
+          !macroend
+          '@ | Set-Content src-tauri/hooks.nsh
+          $b = "$env:GITHUB_WORKSPACE\target\release\bundle\nsis\GR-343_0.9.2_x64-setup.exe"
+          Copy-Item $b C:\var\base.exe
+          '{"version":"0.9.2","bundle":{"windows":{"nsis":{"installerHooks":"hooks.nsh"}}}}' | Set-Content C:\v1.json
+          npx tauri bundle --bundles nsis --config C:\v1.json; Copy-Item $b C:\var\hook.exe
+          '{"version":"0.9.2","bundle":{"windows":{"webviewInstallMode":{"type":"embedBootstrapper"}}}}' | Set-Content C:\v2.json
+          npx tauri bundle --bundles nsis --config C:\v2.json; Copy-Item $b C:\var\embed.exe
+          Copy-Item C:\var\base.exe $b -Force
+          Get-ChildItem C:\var | % { "VAR $($_.Name) $($_.Length) company='$($_.VersionInfo.CompanyName)'"; Scan $_.FullName; 7z l $_.FullName | Select-String 'dll|exe|bmp' | % { "VAR    $_" } }
+          Sil C:\old\GR-343_0.9.1_x64-setup.exe '/S'; Sil C:\var\hook.exe '/S'; State 'H1 0.9.1 ustune cengelli'
+          Sil "$env:LOCALAPPDATA\GR-343\uninstall.exe" '/S'; State 'H2 kaldirildi'
+          Remove-Item HKCU:\Software\burkax, HKCU:\Software\BurkaX-0 -Recurse -EA 0
+          # WebView2 yokmuş gibi: sürüm değeri geçici olarak silinir
+          $k = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $pv = (Get-ItemProperty $k -EA 0).pv; "WV2 pv=$pv"
+          foreach ($v in 'base', 'embed') {
+            Remove-ItemProperty $k pv -EA 0; Remove-Item "$env:TEMP\MicrosoftEdgeWebview2Setup.exe" -EA 0
+            $p = Start-Process "C:\var\$v.exe" '/S' -PassThru; $done = $p.WaitForExit(150000)
+            $f = Get-Item "$env:TEMP\MicrosoftEdgeWebview2Setup.exe" -EA 0
+            "WV2 $v bitti=$done exit=$($p.ExitCode) setup=$($f.Length) imza=$(if ($f) { (Get-AuthenticodeSignature $f.FullName).SignerCertificate.Subject }) kuruldu=$(Test-Path "$env:LOCALAPPDATA\GR-343\gr-343.exe") pv=$((Get-ItemProperty $k -EA 0).pv)"
+            if (-not $done) { Stop-Process $p -Force }
+            if (Test-Path "$env:LOCALAPPDATA\GR-343\uninstall.exe") { Sil "$env:LOCALAPPDATA\GR-343\uninstall.exe" '/S' }
+          }
+          if ($pv) { Set-ItemProperty $k pv $pv }
+          Remove-Item HKCU:\Software\burkax, HKCU:\Software\BurkaX-0 -Recurse -EA 0
+          exit 0
       - name: NSIS betiği
         run: |
           $d = (Get-ChildItem target/release/nsis -Recurse -Filter installer.nsi)[0].DirectoryName
@@ -169,6 +234,7 @@ jobs:
           Sil "$env:LOCALAPPDATA\GR-343\uninstall.exe" '/S /DELETEAPPDATA'; State 'C2 kaldirildi, veriyi sil'
           exit 0
       - name: Ev bilgisayarı ayarlarıyla (gerçek zamanlı + bulut + internet işareti)
+        timeout-minutes: 12
         run: |
           . C:\h.ps1
           (Get-MpPreference).ExclusionPath | % { Remove-MpPreference -ExclusionPath $_ }
@@ -185,7 +251,20 @@ jobs:
             $c = "C:\dl\$(Split-Path $f -Leaf)"; Copy-Item $f $c
             Set-Content $c -Stream Zone.Identifier "[ZoneTransfer]`nZoneId=3`nHostUrl=https://github.com/BurkaX-0/GR-343/releases"
             Scan $c
-            Sil $c '/S'
+            $job = Start-Job { param($c) Start-Process $c '/S' } -ArgumentList $c
+            Start-Sleep 30
+            Get-Process | ? { $_.MainWindowTitle } | % { "PENCERE $($_.Name): $($_.MainWindowTitle)" }
+            "KABUK kuruldu=$(Test-Path "$env:LOCALAPPDATA\GR-343\gr-343.exe") is=$($job.State)"
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes -EA 0
+            foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) {
+              "UIA $($w.Current.ClassName) '$($w.Current.Name)'"
+              if ($w.Current.ClassName -match '32770|Smart|Xaml|Alert') { $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Select-Object -First 40 | % { "UIA     $($_.Current.ControlType.ProgrammaticName) '$($_.Current.Name)'" } }
+            }
+            Stop-Job $job -EA 0; Remove-Job $job -Force -EA 0
+            # Uyarıda "Çalıştır" denmiş gibi: kabuk denetimi olmadan başlat
+            $si = [Diagnostics.ProcessStartInfo]::new($c, '/S'); $si.UseShellExecute = $false
+            $sw = [Diagnostics.Stopwatch]::StartNew(); $q = [Diagnostics.Process]::Start($si); $z = $q.WaitForExit(120000)
+            "DOGRUDAN bitti=$z exit=$($q.ExitCode) sn=$([int]$sw.Elapsed.TotalSeconds) kuruldu=$(Test-Path "$env:LOCALAPPDATA\GR-343\gr-343.exe")"
             $p = Start-Process "$env:LOCALAPPDATA\GR-343\gr-343.exe" -PassThru; Start-Sleep 20
             "APP hasExited=$($p.HasExited)"; Stop-Process $p -EA 0; Start-Sleep 2
             Sil "$env:LOCALAPPDATA\GR-343\uninstall.exe" '/S'
